@@ -20,6 +20,7 @@ export default tseslint.config(
       'no-useless-assignment': 'off',
       'preserve-caught-error': 'off',
       'no-useless-escape': 'off',
+      '@typescript-eslint/no-unused-expressions': 'off',
       'no-eval': 'error',
       'no-new-func': 'error',
     },
