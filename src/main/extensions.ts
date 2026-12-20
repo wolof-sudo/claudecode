@@ -9,6 +9,7 @@ import type { ExtScope, ExtensionLists, HookEntry, HooksFile, SettingsScopeChoic
 import {
   assertNotLink,
   assertSafeName,
+  frontMatterLines,
   parseFrontMatter,
   readJson,
   safeJoin,
@@ -16,6 +17,7 @@ import {
   serializeFrontMatter,
   settingsFile,
   updateJson,
+  userConfigDir,
   writeFileAtomic,
 } from './claudeConfig.js';
 
@@ -127,9 +129,21 @@ function skillFromFile(dirName: string, scope: ExtScope, file: string): SkillDoc
 
 // ------------------------------------------------------------------ save
 
+/**
+ * Path of an extension file, checked against the scope's anchor: the project
+ * folder for project scope (so a `.claude` or `.claude/skills` that is a link
+ * to somewhere else is refused) and the user's config dir for user scope.
+ */
+function extPath(scope: ExtScope, projectPath: string | null, env: NodeJS.ProcessEnv, ...parts: string[]): string {
+  if (scope === 'user') return safeJoin(userConfigDir(env), path.join(...parts));
+  if (!projectPath) throw new Error('A project is required for project scope');
+  return safeJoin(projectPath, path.join('.claude', ...parts));
+}
+
 function existingExtra(file: string): string[] {
   try {
-    return existsSync(file) ? parseFrontMatter(readDoc(file)).extra : [];
+    // all existing lines; serializeFrontMatter drops the keys that are being edited
+    return existsSync(file) ? frontMatterLines(readDoc(file)) : [];
   } catch {
     return [];
   }
@@ -156,11 +170,11 @@ export function saveSkill(projectPath: string | null, s: SaveSkill, env: NodeJS.
   assertSafeName(s.name, 'Skill name');
   checkCommon(s.description, s.body);
   const root = path.join(scopeDir(s.scope, projectPath, env), 'skills');
-  const dir = safeJoin(root, s.name);
+  const dir = extPath(s.scope, projectPath, env, 'skills', s.name);
   if (s.replaces && s.replaces !== s.name) {
     assertSafeName(s.replaces);
     if (existsSync(dir)) throw new Error(`A skill named "${s.name}" already exists.`);
-    const old = safeJoin(root, s.replaces);
+    const old = extPath(s.scope, projectPath, env, 'skills', s.replaces);
     if (!existsSync(path.join(old, 'SKILL.md'))) throw new Error('The skill to rename was not found.');
     mkdirSync(root, { recursive: true });
     // move the whole folder (scripts and references come along)
@@ -195,15 +209,14 @@ export function saveAgent(projectPath: string | null, a: SaveAgent, env: NodeJS.
   assertSafeName(a.name, 'Agent name');
   checkCommon(a.description, a.body);
   if (!a.body.trim()) throw new Error('The agent needs a system prompt.');
-  const root = path.join(scopeDir(a.scope, projectPath, env), 'agents');
-  const file = safeJoin(root, `${a.name}.md`);
-  const extra = existingExtra(a.replaces ? safeJoin(root, `${assertSafeName(a.replaces)}.md`) : file);
+  const file = extPath(a.scope, projectPath, env, 'agents', `${a.name}.md`);
+  const extra = existingExtra(a.replaces ? extPath(a.scope, projectPath, env, 'agents', `${assertSafeName(a.replaces)}.md`) : file);
   if (a.replaces && a.replaces !== a.name && existsSync(file)) throw new Error(`An agent named "${a.name}" already exists.`);
   writeFileAtomic(
     file,
     serializeFrontMatter({ name: a.name, description: a.description.trim(), tools: a.tools.trim() || undefined, model: a.model.trim() || undefined }, a.body, extra),
   );
-  if (a.replaces && a.replaces !== a.name) removeFile(root, `${a.replaces}.md`);
+  if (a.replaces && a.replaces !== a.name) removeFile(extPath(a.scope, projectPath, env, 'agents', `${a.replaces}.md`));
   return file;
 }
 
@@ -222,9 +235,8 @@ export function saveCommand(projectPath: string | null, c: SaveCommand, env: Nod
   assertSafeName(c.name, 'Command name');
   checkCommon(c.description, c.body);
   if (!c.body.trim()) throw new Error('The command needs a prompt.');
-  const root = path.join(scopeDir(c.scope, projectPath, env), 'commands');
-  const file = safeJoin(root, `${c.name}.md`);
-  const extra = existingExtra(c.replaces ? safeJoin(root, `${assertSafeName(c.replaces)}.md`) : file);
+  const file = extPath(c.scope, projectPath, env, 'commands', `${c.name}.md`);
+  const extra = existingExtra(c.replaces ? extPath(c.scope, projectPath, env, 'commands', `${assertSafeName(c.replaces)}.md`) : file);
   if (c.replaces && c.replaces !== c.name && existsSync(file)) throw new Error(`A command named "${c.name}" already exists.`);
   writeFileAtomic(
     file,
@@ -239,12 +251,11 @@ export function saveCommand(projectPath: string | null, c: SaveCommand, env: Nod
       extra,
     ),
   );
-  if (c.replaces && c.replaces !== c.name) removeFile(root, `${c.replaces}.md`);
+  if (c.replaces && c.replaces !== c.name) removeFile(extPath(c.scope, projectPath, env, 'commands', `${c.replaces}.md`));
   return file;
 }
 
-function removeFile(root: string, rel: string) {
-  const f = safeJoin(root, rel);
+function removeFile(f: string) {
   if (existsSync(f)) {
     assertNotLink(f);
     rmSync(f);
@@ -253,16 +264,14 @@ function removeFile(root: string, rel: string) {
 
 export function deleteExtension(projectPath: string | null, kind: 'skill' | 'agent' | 'command', scope: ExtScope, name: string, env: NodeJS.ProcessEnv = process.env) {
   assertSafeName(name);
-  const base = scopeDir(scope, projectPath, env);
   if (kind === 'skill') {
-    const root = path.join(base, 'skills');
-    const dir = safeJoin(root, name);
+    const dir = extPath(scope, projectPath, env, 'skills', name);
     if (!existsSync(path.join(dir, 'SKILL.md'))) throw new Error('Skill not found');
     if (lstatSync(dir).isSymbolicLink()) rmSync(dir); // remove the link, not its target
     else rmSync(dir, { recursive: true, force: false });
     return;
   }
-  removeFile(path.join(base, kind === 'agent' ? 'agents' : 'commands'), `${name}.md`);
+  removeFile(extPath(scope, projectPath, env, kind === 'agent' ? 'agents' : 'commands', `${name}.md`));
 }
 
 // ----------------------------------------------------------------- hooks
@@ -318,6 +327,8 @@ export function validateHook(h: HookEntry) {
 export function writeHooks(scope: SettingsScopeChoice, projectPath: string | null, list: HookEntry[], env: NodeJS.ProcessEnv = process.env) {
   list.forEach(validateHook);
   const file = settingsFile(scope, projectPath, env);
+  // a project's .claude folder must not lead outside the project
+  if (scope !== 'user') safeJoin(projectPath!, path.relative(projectPath!, file));
   updateJson(file, (cur) => {
     const old = (cur.hooks ?? {}) as Record<string, RawGroup[]>;
     const next: Record<string, RawGroup[]> = {};

@@ -277,8 +277,16 @@ export function reviewProject(root: string, fp = fingerprintProject(root)): Trus
       }
     }
   }
-  for (const f of list('agents')) if (f.endsWith('.md')) (review.agents.push(f.replace(/\.md$/, '')), fmHooks(path.join(root, '.claude', 'agents', f)));
-  for (const f of list('commands')) if (f.endsWith('.md')) (review.commands.push(f.replace(/\.md$/, '')), fmHooks(path.join(root, '.claude', 'commands', f)));
+  for (const f of list('agents')) {
+    if (!f.endsWith('.md')) continue;
+    review.agents.push(f.replace(/\.md$/, ''));
+    fmHooks(path.join(root, '.claude', 'agents', f));
+  }
+  for (const f of list('commands')) {
+    if (!f.endsWith('.md')) continue;
+    review.commands.push(f.replace(/\.md$/, ''));
+    fmHooks(path.join(root, '.claude', 'commands', f));
+  }
 
   for (const { file, target } of review.links) {
     let outside = true;

@@ -202,6 +202,13 @@ export function serializeFrontMatter(data: Record<string, string | undefined>, b
   return `---\n${[...lines, ...keptExtra].join('\n')}\n---\n${body.replace(/\r\n/g, '\n').replace(/^\n+/, '')}${body.endsWith('\n') ? '' : '\n'}`;
 }
 
+/** Every raw line of a document's front matter (for keeping keys Atelier does not edit). */
+export function frontMatterLines(text: string): string[] {
+  const src = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  const m = /^---\n([\s\S]*?)\n---\n?/.exec(src);
+  return m ? m[1].split('\n').filter((l) => l.trim() !== '') : [];
+}
+
 /** "Read, Grep" or "[Read, Grep]" → ['Read', 'Grep'] */
 export function parseList(v: string | undefined): string[] {
   if (!v) return [];

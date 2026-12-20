@@ -17,7 +17,7 @@ export class Diagnostics {
       ...e,
       id: ++this.seq,
       at: Date.now(),
-      text: e.text.slice(0, MAX_TEXT),
+      text: redactSecrets(e.text).slice(0, MAX_TEXT),
       detail: e.detail ? redactSecrets(e.detail).slice(0, MAX_TEXT) : undefined,
     };
     this.entries.push(entry);
