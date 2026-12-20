@@ -15,9 +15,9 @@ interface Agg {
 }
 
 const KIND = {
-  added: { letter: 'A', cls: 'text-good', label: 'Added' },
-  modified: { letter: 'M', cls: 'text-accent', label: 'Modified' },
-  deleted: { letter: 'D', cls: 'text-bad', label: 'Deleted' },
+  added: { letter: 'A', cls: 'text-good bg-[color-mix(in_srgb,var(--good)_14%,transparent)]', label: 'Added' },
+  modified: { letter: 'M', cls: 'text-warn bg-[color-mix(in_srgb,var(--warn)_14%,transparent)]', label: 'Modified' },
+  deleted: { letter: 'D', cls: 'text-bad bg-bad-soft', label: 'Deleted' },
 } as const;
 
 export function ChangesPanel() {
@@ -45,52 +45,64 @@ export function ChangesPanel() {
     return [...m.values()];
   }, [messages, live]);
 
+  const totals = files.reduce((a, f) => ({ additions: a.additions + f.additions, deletions: a.deletions + f.deletions }), { additions: 0, deletions: 0 });
+
   if (!id) return null;
   return (
-    <aside className="flex w-[420px] shrink-0 flex-col border-l border-line bg-panel">
-      <div className="flex h-11 items-center gap-2 px-3">
-        <h2 className="text-[13.5px] font-medium">Changed files</h2>
-        <span className="text-[12px] text-faint">{files.length}</span>
+    <aside
+      aria-label="Changed files"
+      className="changes-panel flex w-[min(440px,38vw)] min-w-[340px] shrink-0 flex-col border-l border-line bg-panel max-[1180px]:absolute max-[1180px]:inset-y-0 max-[1180px]:right-0 max-[1180px]:z-20 max-[1180px]:w-[min(440px,calc(100%-48px))] max-[1180px]:shadow-[var(--shadow-dialog)]"
+    >
+      <div className="flex h-11 shrink-0 items-center gap-2 pl-4 pr-2">
+        <h2 className="text-sm font-semibold">Changed files</h2>
+        <span className="rounded-xs bg-hover px-1.5 text-2xs font-medium leading-[18px] text-muted tabular">{files.length}</span>
+        {files.length > 0 && <ChangeStat change={{ ...totals, path: '', kind: 'modified', diff: '' }} />}
         <div className="flex-1" />
         {conv?.projectId && (
-          <IconButton label="Open project folder" onClick={() => api.projects.reveal(conv.projectId!)}>
-            <FolderOpen size={16} />
+          <IconButton label="Show project in Explorer" size="sm" onClick={() => api.projects.reveal(conv.projectId!)}>
+            <FolderOpen size={15} />
           </IconButton>
         )}
-        <IconButton label="Close" onClick={() => setState({ changesOpen: false })}>
-          <X size={16} />
+        <IconButton label="Close" size="sm" onClick={() => setState({ changesOpen: false })}>
+          <X size={15} />
         </IconButton>
       </div>
-      <p className="px-4 pb-2 text-[12px] leading-snug text-faint">
-        Edits made with Claude's file tools in this chat. Changes made by shell commands (for example deleting or moving files) are not tracked here.
+      <p className="px-4 pb-3 text-xs leading-snug text-faint">
+        Edits made with Claude’s file tools in this chat. Files changed through shell commands, for example deleted or moved, are not listed.
       </p>
-      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-        {files.length === 0 && <p className="px-2 py-6 text-center text-[13px] text-muted">No file changes yet.</p>}
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto border-t border-line px-2 pb-4 pt-2">
+        {files.length === 0 && <p className="px-2 py-10 text-center text-sm text-muted">No file changes yet.</p>}
         {files.map((f) => {
           const k = KIND[f.kind];
           const isOpen = open === f.path;
+          const parts = f.path.split(/[\\/]/);
+          const name = parts.pop();
+          const dir = parts.join('/');
           return (
-            <div key={f.path} className="mb-0.5">
+            <div key={f.path} className="mb-px">
               <button
                 type="button"
                 onClick={() => setOpen(isOpen ? null : f.path)}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-hover"
-                title={k.label}
+                aria-expanded={isOpen}
+                className={cx('group flex h-9 w-full items-center gap-2 rounded-md px-2 text-left transition-colors duration-100', isOpen ? 'bg-selected' : 'hover:bg-hover')}
               >
-                <ChevronRight size={13} className={cx('shrink-0 text-faint transition', isOpen && 'rotate-90')} />
-                <span className={cx('w-3 shrink-0 font-mono text-[12px] font-semibold', k.cls)}>{k.letter}</span>
-                <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]" dir="rtl" style={{ textAlign: 'left' }}>
-                  {f.path}
+                <ChevronRight size={13} data-open={isOpen} className="chev shrink-0 text-faint" />
+                <span data-tip={k.label} className={cx('flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-xs font-mono text-2xs font-semibold', k.cls)}>
+                  {k.letter}
+                </span>
+                <span className="min-w-0 flex-1 truncate font-mono text-xs" data-tip={f.path}>
+                  {dir && <span className="text-faint">{dir}/</span>}
+                  <span className="text-fg">{name}</span>
                 </span>
                 <ChangeStat change={{ ...f, diff: '', kind: f.kind }} />
               </button>
-              {isOpen && (
-                <div className="space-y-2 py-2 pl-6 pr-1">
-                  {f.edits.map((e, i) => (
-                    <DiffView key={i} change={e} maxHeight={480} />
-                  ))}
+              <div className="reveal" data-open={isOpen}>
+                <div>
+                  <div className="space-y-2 py-2 pl-7 pr-1">
+                    {isOpen && f.edits.map((e, i) => <DiffView key={i} change={e} maxHeight={480} />)}
+                  </div>
                 </div>
-              )}
+              </div>
             </div>
           );
         })}

@@ -4,7 +4,7 @@ import type { PermissionRequest, Question } from '../../shared/types';
 import { answerPermission } from '../store';
 import { DiffView } from './Activity';
 import { Markdown } from './Markdown';
-import { Button, Kbd } from './ui';
+import { Button, Kbd, cx } from './ui';
 
 function title(r: PermissionRequest) {
   switch (r.toolName) {
@@ -38,8 +38,8 @@ function Body({ r }: { r: PermissionRequest }) {
   if (r.toolName === 'Bash' || r.toolName === 'PowerShell') {
     return (
       <>
-        {s(i.description) && <p className="mb-2 text-[13.5px] text-muted">{s(i.description)}</p>}
-        <pre className="scroll-thin max-h-56 overflow-auto rounded-lg bg-code px-3 py-2 font-mono text-[12.5px]">
+        {s(i.description) && <p className="mb-2 text-sm text-muted">{s(i.description)}</p>}
+        <pre className="scroll-thin max-h-56 overflow-auto rounded-md bg-code px-3 py-2.5 font-mono text-xs leading-[1.6] shadow-[inset_0_0_0_1px_var(--line)]">
           <span className="select-none text-faint">$ </span>
           {s(i.command)}
         </pre>
@@ -54,7 +54,7 @@ function Body({ r }: { r: PermissionRequest }) {
       s(i.new_string).split('\n').map((l) => '+' + l).join('\n');
     return (
       <>
-        <p className="mb-2 font-mono text-[12.5px] text-muted">{s(i.file_path)}</p>
+        <p className="mb-2 truncate font-mono text-xs text-muted" title={s(i.file_path)}>{s(i.file_path)}</p>
         <DiffView change={{ path: s(i.file_path), kind: 'modified', diff, additions: 0, deletions: 0 }} maxHeight={260} />
       </>
     );
@@ -62,22 +62,43 @@ function Body({ r }: { r: PermissionRequest }) {
   if (r.toolName === 'Write') {
     return (
       <>
-        <p className="mb-2 font-mono text-[12.5px] text-muted">{s(i.file_path)}</p>
-        <pre className="scroll-thin max-h-56 overflow-auto rounded-lg bg-code px-3 py-2 font-mono text-[12px]">{s(i.content).slice(0, 4000)}</pre>
+        <p className="mb-2 truncate font-mono text-xs text-muted" title={s(i.file_path)}>{s(i.file_path)}</p>
+        <pre className="scroll-thin max-h-56 overflow-auto rounded-md bg-code px-3 py-2.5 font-mono text-xs leading-[1.6] shadow-[inset_0_0_0_1px_var(--line)]">{s(i.content).slice(0, 4000)}</pre>
       </>
     );
   }
   if (r.toolName === 'ExitPlanMode' && s(i.plan)) {
     return (
-      <div className="scroll-thin max-h-72 overflow-auto rounded-lg border border-line px-4 py-3">
+      <div className="scroll-thin max-h-80 overflow-auto rounded-md px-4 py-3 shadow-[inset_0_0_0_1px_var(--line)]">
         <Markdown text={s(i.plan)} />
       </div>
     );
   }
-  if (r.toolName === 'WebFetch') return <p className="break-all font-mono text-[12.5px]">{s(i.url)}</p>;
-  if (r.toolName === 'WebSearch') return <p className="text-[13.5px]">“{s(i.query)}”</p>;
+  if (r.toolName === 'WebFetch') return <p className="break-all rounded-md bg-code px-3 py-2.5 font-mono text-xs shadow-[inset_0_0_0_1px_var(--line)]">{s(i.url)}</p>;
+  if (r.toolName === 'WebSearch') return <p className="text-sm">“{s(i.query)}”</p>;
   return (
-    <pre className="scroll-thin max-h-56 overflow-auto rounded-lg bg-code px-3 py-2 font-mono text-[12px] text-muted">{JSON.stringify(i, null, 2)}</pre>
+    <pre className="scroll-thin max-h-56 overflow-auto rounded-md bg-code px-3 py-2.5 font-mono text-xs leading-[1.6] text-muted shadow-[inset_0_0_0_1px_var(--line)]">{JSON.stringify(i, null, 2)}</pre>
+  );
+}
+
+function cardClass(active: boolean) {
+  return cx(
+    'enter mt-5 rounded-xl bg-panel p-4 transition-[box-shadow,opacity] duration-200',
+    active
+      ? 'shadow-[0_0_0_1px_color-mix(in_srgb,var(--accent)_50%,transparent),0_0_0_4px_var(--accent-soft),var(--shadow-composer)]'
+      : 'opacity-70 shadow-[0_0_0_1px_var(--line-strong)]',
+  );
+}
+
+function CardHeader({ icon, title, active }: { icon: React.ReactNode; title: string; active: boolean }) {
+  return (
+    <div className="mb-3 flex items-center gap-3">
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">{icon}</span>
+      <div className="min-w-0 flex-1">
+        <h3 className="text-base font-semibold leading-tight text-fg">{title}</h3>
+        <p className="mt-0.5 text-xs text-muted">{active ? 'Claude is waiting for your answer' : 'Queued after the request above'}</p>
+      </div>
+    </div>
   );
 }
 
@@ -117,26 +138,23 @@ function ToolCard({ r, active }: { r: PermissionRequest; active: boolean }) {
     () => void answerPermission(r.requestId, 'deny'),
   );
   return (
-    <div data-permission-card className="fade-in my-3 rounded-2xl border border-line-strong bg-raised p-4 shadow-[0_2px_12px_rgba(0,0,0,0.05)]" role="alertdialog" aria-label={title(r)}>
-      <div className="mb-3 flex items-center gap-2">
-        <ShieldQuestion size={17} className="text-accent" />
-        <h3 className="text-[14.5px] font-semibold">{title(r)}</h3>
-      </div>
+    <div data-permission-card className={cardClass(active)} role="alertdialog" aria-label={title(r)}>
+      <CardHeader icon={<ShieldQuestion size={15} />} title={title(r)} active={active} />
       <Body r={r} />
       {(r.reason || r.blockedPath) && (
-        <p className="mt-2 text-[12.5px] text-faint">{r.blockedPath ? `Path outside the allowed folders: ${r.blockedPath}` : r.reason}</p>
+        <p className="mt-2.5 text-xs text-muted">{r.blockedPath ? `Path outside the allowed folders: ${r.blockedPath}` : r.reason}</p>
       )}
       <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
         <Button variant="ghost" onClick={() => answerPermission(r.requestId, 'deny')}>
           Deny {active && <Kbd>Esc</Kbd>}
         </Button>
         {r.canRemember && (
-          <Button onClick={() => answerPermission(r.requestId, 'allowSession')} title="Don't ask again for similar actions in this chat">
+          <Button onClick={() => answerPermission(r.requestId, 'allowSession')} tip="Don’t ask again for similar actions in this chat">
             Always allow in this chat
           </Button>
         )}
         <Button variant="primary" onClick={() => answerPermission(r.requestId, 'allow')}>
-          Allow once {active && <Kbd>Enter</Kbd>}
+          Allow once {active && <Kbd className="text-accent-fg/80 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]">Enter</Kbd>}
         </Button>
       </div>
     </div>
@@ -149,17 +167,14 @@ function PlanCard({ r, active }: { r: PermissionRequest; active: boolean }) {
   const plan = typeof r.input.plan === 'string' ? r.input.plan : '';
   useCardKeys(active, null, () => void answerPermission(r.requestId, 'deny'));
   return (
-    <div data-permission-card className="fade-in my-3 rounded-2xl border border-line-strong bg-raised p-4 shadow-[0_2px_12px_rgba(0,0,0,0.05)]" role="alertdialog" aria-label="Review the plan">
-      <div className="mb-3 flex items-center gap-2">
-        <ClipboardList size={17} className="text-accent" />
-        <h3 className="text-[14.5px] font-semibold">Claude has a plan. Start working on it?</h3>
-      </div>
+    <div data-permission-card className={cardClass(active)} role="alertdialog" aria-label="Review the plan">
+      <CardHeader icon={<ClipboardList size={15} />} title="Claude has a plan. Start working on it?" active={active} />
       {plan ? (
-        <div className="scroll-thin max-h-80 overflow-auto rounded-lg border border-line px-4 py-3">
+        <div className="scroll-thin max-h-80 overflow-auto rounded-md px-4 py-3 shadow-[inset_0_0_0_1px_var(--line)]">
           <Markdown text={plan} />
         </div>
       ) : (
-        <p className="text-[13.5px] text-muted">The plan is in Claude’s message above.</p>
+        <p className="text-sm text-muted">The plan is in Claude’s message above.</p>
       )}
       {revising && (
         <textarea
@@ -169,7 +184,7 @@ function PlanCard({ r, active }: { r: PermissionRequest; active: boolean }) {
           rows={3}
           placeholder="What should change in the plan?"
           aria-label="Plan feedback"
-          className="mt-3 w-full resize-none rounded-lg border border-line-strong bg-panel p-2.5 text-[13.5px] outline-none focus:border-fg/40"
+          className="mt-3 w-full resize-none rounded-md bg-raised p-2.5 text-sm shadow-[0_0_0_1px_var(--line-strong)] outline-none transition-shadow focus-visible:outline-none focus:shadow-[0_0_0_1px_var(--accent),0_0_0_4px_var(--accent-soft)]"
         />
       )}
       <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
@@ -187,10 +202,10 @@ function PlanCard({ r, active }: { r: PermissionRequest; active: boolean }) {
             <Button variant="ghost" onClick={() => setRevising(true)}>
               Keep planning
             </Button>
-            <Button onClick={() => answerPermission(r.requestId, 'allow', { mode: 'default' })} title="Claude starts working and asks before each change">
+            <Button onClick={() => answerPermission(r.requestId, 'allow', { mode: 'default' })} tip="Claude starts working and asks before each change">
               Approve, ask before changes
             </Button>
-            <Button variant="primary" onClick={() => answerPermission(r.requestId, 'allow', { mode: 'acceptEdits' })} title="Claude starts working; file edits are applied without asking, commands still ask">
+            <Button variant="primary" onClick={() => answerPermission(r.requestId, 'allow', { mode: 'acceptEdits' })} tip="Claude starts working. File edits are applied without asking, commands still ask">
               Approve, auto-accept edits
             </Button>
           </>
@@ -216,16 +231,13 @@ function QuestionCard({ r, questions, active }: { r: PermissionRequest; question
       return { ...s, [i]: multi ? (cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label]) : [label] };
     });
   return (
-    <div data-permission-card className="fade-in my-3 rounded-2xl border border-line-strong bg-raised p-4 shadow-[0_2px_12px_rgba(0,0,0,0.05)]" role="dialog" aria-label="Claude has a question">
-      <div className="mb-3 flex items-center gap-2">
-        <MessageCircleQuestion size={17} className="text-accent" />
-        <h3 className="text-[14.5px] font-semibold">{questions.length === 1 ? 'Claude has a question' : `Claude has ${questions.length} questions`}</h3>
-      </div>
+    <div data-permission-card className={cardClass(active)} role="dialog" aria-label="Claude has a question">
+      <CardHeader icon={<MessageCircleQuestion size={15} />} title={questions.length === 1 ? 'Claude has a question' : `Claude has ${questions.length} questions`} active={active} />
       <div className="space-y-4">
         {questions.map((q, i) => (
           <fieldset key={i}>
-            <legend className="mb-2 text-[14px]">
-              {q.header && <span className="mr-2 rounded bg-accent-soft px-1.5 py-0.5 text-[11.5px] font-medium text-accent">{q.header}</span>}
+            <legend className="mb-2 text-sm font-medium">
+              {q.header && <span className="mr-2 rounded-xs bg-accent-soft px-1.5 py-0.5 text-2xs font-medium text-accent-ink">{q.header}</span>}
               {q.question}
             </legend>
             <div className="grid gap-1.5">
@@ -238,14 +250,14 @@ function QuestionCard({ r, questions, active }: { r: PermissionRequest; question
                     role={q.multiSelect ? 'checkbox' : 'radio'}
                     aria-checked={on}
                     onClick={() => toggle(i, o.label, q.multiSelect)}
-                    className={
-                      'rounded-lg border px-3 py-2 text-left transition-colors ' +
-                      (on ? 'border-accent bg-accent-soft' : 'border-line hover:bg-hover')
-                    }
+                    className={cx(
+                      'rounded-md px-3 py-2 text-left transition-[background-color,box-shadow] duration-100',
+                      on ? 'bg-accent-soft shadow-[0_0_0_1px_var(--accent)]' : 'shadow-[0_0_0_1px_var(--line-strong)] hover:bg-hover',
+                    )}
                   >
-                    <span className="block text-[13.5px] font-medium">{o.label}</span>
-                    {o.description && <span className="block text-[12.5px] text-muted">{o.description}</span>}
-                    {on && o.preview && <pre className="scroll-thin mt-2 max-h-48 overflow-auto rounded bg-code p-2 font-mono text-[12px]">{o.preview}</pre>}
+                    <span className="block text-sm font-medium">{o.label}</span>
+                    {o.description && <span className="block text-xs text-muted">{o.description}</span>}
+                    {on && o.preview && <pre className="scroll-thin mt-2 max-h-48 overflow-auto rounded-sm bg-code p-2 font-mono text-xs">{o.preview}</pre>}
                   </button>
                 );
               })}
@@ -254,7 +266,7 @@ function QuestionCard({ r, questions, active }: { r: PermissionRequest; question
                 onChange={(e) => setOther((s) => ({ ...s, [i]: e.target.value }))}
                 placeholder="Other…"
                 aria-label={`Other answer for: ${q.question}`}
-                className="h-9 rounded-lg border border-line bg-panel px-3 text-[13.5px] outline-none focus:border-fg/40"
+                className="h-9 rounded-md bg-raised px-3 text-sm shadow-[0_0_0_1px_var(--line-strong)] outline-none transition-shadow focus-visible:outline-none focus:shadow-[0_0_0_1px_var(--accent),0_0_0_4px_var(--accent-soft)]"
               />
             </div>
           </fieldset>
