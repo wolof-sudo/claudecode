@@ -1,0 +1,171 @@
+# Atelier
+
+A Windows desktop app with a clean chat interface and the **real Claude Code agent** built in.
+Normal conversations and coding conversations live side by side: open a project folder and Claude can
+read and edit files, run commands, build, test and debug — you approve the sensitive steps.
+
+Atelier does not imitate an agent with plain text-generation calls. Every turn runs the official
+Claude Code agent loop through the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview)
+(`@anthropic-ai/claude-agent-sdk`), which ships the unmodified Claude Code binary.
+
+> Atelier is an independent project. It is not made or endorsed by Anthropic.
+
+---
+
+## Install (Windows x64)
+
+1. Download `Atelier-Setup-<version>-x64.exe` from the latest
+   [GitHub Actions run](../../actions/workflows/build.yml) (artifact **Atelier-Windows-x64-installer**)
+   or from a [Release](../../releases).
+2. Run it. The installer is **not code-signed**, so Windows SmartScreen shows “Windows protected your PC”
+   → *More info* → *Run anyway*.
+3. Choose the install folder (per-user by default). Start-menu and desktop shortcuts and an uninstaller
+   (Settings → Apps) are created.
+
+Nothing else is needed: Electron and the Claude Code binary are bundled. For terminal commands Claude Code
+uses Git Bash if installed, otherwise PowerShell.
+
+## Connect your account
+
+Open **Settings → Account** (or click *Connect* on the start screen). There are two options:
+
+| | Claude subscription | Anthropic API key |
+|---|---|---|
+| Billing | Counts against your Claude Pro/Max/… plan limits | Billed per token to your Claude Console account |
+| How it works | **Connect Claude account** opens Claude Code’s own `claude auth login` in a console window. You sign in on Anthropic’s website in your browser (paste the code into the console window if the browser shows one). Claude Code stores its credentials itself in `%USERPROFILE%\.claude\.credentials.json`. | Paste a Console key (`sk-ant-…`). It is encrypted with Electron `safeStorage` (DPAPI on Windows) and only passed to the local Claude Code process as an environment variable. |
+| What Atelier sees | Nothing secret. It only asks `claude auth status` whether a login exists. | The encrypted blob; the key is decrypted only in the main process. |
+
+**Disconnect** runs `claude auth logout`, **Re-authenticate** runs the sign-in again.
+If Anthropic asks you to accept updated terms, use **Open Claude Code in a terminal** once.
+
+### Important: what Anthropic allows
+
+From Anthropic’s [legal & compliance page](https://code.claude.com/docs/en/legal-and-compliance) (checked
+December 2026):
+
+- Third-party developers may **not** offer Claude.ai login in their own products or route requests through
+  Free/Pro/Max/Ultra credentials on behalf of their users; products built on the Agent SDK should use API keys.
+- It is allowed for an end user to sign in to the **unmodified** Claude Code binary with **their own**
+  subscription.
+
+Atelier’s subscription mode is built exactly on the second point: it never handles a password or token, never
+modifies the binary and only launches Claude Code’s own login. That makes it suitable for **your own personal
+use**. If you distribute Atelier to other people, switch the default to API-key mode (or get Anthropic’s
+approval first) — otherwise you would be “offering Claude.ai login” in a third-party product.
+
+## Using it
+
+- **Just chat**: ask questions, write, attach documents (PDF, images, text — drag & drop works). Claude reads
+  attachments with Claude Code’s Read tool and can search the web (you approve it).
+- **Coding**: *Open folder…* in the sidebar or on the start screen. The folder becomes the agent’s working
+  directory; `CLAUDE.md`, `.claude/` settings, skills and commands from the project load like in Claude Code.
+  - **Ask before changes** (default): every file edit and every non-read-only command needs your approval.
+  - **Auto-accept edits**: file edits are applied directly, commands still ask.
+  - **Plan only**: Claude explores and proposes a plan; nothing changes until you approve it.
+- Activity shows what the agent actually did (read, searched, edited, ran …) — expand a step to see the command,
+  output or diff. **Changed files** (header icon) lists every file edited in the chat with +/− counts and diffs.
+- **Stop** (Esc) interrupts the agent. **Retry** regenerates the last answer, **Edit** resends a message;
+  both fork the Claude Code session at the right point.
+- Chats, projects and settings persist across restarts; sessions continue where they stopped.
+- Shortcuts: `Ctrl+N` new chat · `Ctrl+K` search · `Ctrl+B` sidebar · `Ctrl+,` settings · `Enter` / `Esc`
+  allow / deny a permission request.
+
+## Features
+
+- Electron app (secure: `contextIsolation`, `sandbox`, no `nodeIntegration`, strict preload API, zod-validated
+  IPC, CSP, navigation and pop-ups blocked)
+- Claude-Desktop-style UI in React + Tailwind, light / dark / system theme, native Windows title-bar controls,
+  remembered window size and position
+- Sidebar: new chat, search (titles and content), starred, projects with their chats, recents, collapse
+- Streaming Markdown with syntax-highlighted code blocks and copy buttons
+- Attachments via button or drag & drop
+- Model picker and thinking-effort picker filled from Claude Code itself (`supportedModels()`), so only models
+  your account can use appear
+- Real Claude Code tools: Read, Write, Edit, Bash/PowerShell, Glob, Grep, WebFetch, WebSearch, Task, TodoWrite …
+- Permission system on top of the SDK’s `canUseTool` + Claude Code’s own rules: allow once / always in this chat /
+  deny; per-category policy (edits, terminal, web, other) in Settings. Bypass mode is never used.
+- File-change tracking through the SDK’s `PreToolUse` / `PostToolUse` hooks (added / modified with unified diffs)
+- Local persistence with SQLite (`node:sqlite`, no native module); SDK session ids for continuation and forking
+- Settings: General, Appearance, Account, Models, Thinking effort, Permissions, Projects (incl. CLAUDE.md editor),
+  Storage, About
+
+## Develop
+
+Requirements: Node.js 22+, npm.
+
+```bash
+npm install
+npm run dev          # Vite + Electron with reload of the renderer
+npm run typecheck
+npm run build        # renderer (Vite) + main/preload (esbuild)
+npm start            # run the built app
+```
+
+Project layout:
+
+```
+src/main/        Electron main process
+  main.ts          window, lifecycle, IPC (validated)
+  agent.ts         Claude Agent SDK integration: query(), streaming, permissions, hooks, sessions
+  auth.ts          subscription login via the Claude Code CLI, API key in safeStorage
+  claudeBinary.ts  locating/running the bundled Claude Code binary
+  db.ts            SQLite persistence
+  projects.ts      project file helpers, CLAUDE.md
+src/preload/     the only bridge to the renderer
+src/renderer/    React UI
+src/shared/      shared types
+tests/           mock model server + end-to-end tests
+```
+
+## Build the Windows installer
+
+```bash
+npm run dist:win     # -> release/Atelier-Setup-<version>-x64.exe
+```
+
+- On Windows this just works.
+- On Linux/macOS, `scripts/ensure-win-binary.mjs` fetches the Windows Claude Code binary
+  (`@anthropic-ai/claude-agent-sdk-win32-x64`, same version as the SDK) and electron-builder needs **Wine**
+  (32- and 64-bit) for the NSIS step.
+- The easiest route is CI: every push to `main` builds the installer on `windows-latest` in
+  [GitHub Actions](.github/workflows/build.yml), smoke-tests the packaged app (launch + one real agent turn)
+  and uploads the `.exe` as an artifact. Pushing a tag `v*` also attaches it to a GitHub Release.
+
+The Claude Code binary is unpacked from `app.asar` (`asarUnpack`) because it is executed as a child process.
+
+## Tests
+
+The tests run the **real** Agent SDK and the **real** Claude Code binary against a small local mock of the
+Messages API (`tests/mock-anthropic.mjs`), so they need no account and cost nothing.
+
+```bash
+npm run build
+npm run test:agent   # 24 checks: streaming, Write/Edit/Bash, permissions allow/deny, acceptEdits,
+                     # stop, session continuation, edit/regenerate forks, persistence, search, key storage
+npm run test:ui      # 15 checks: drives the built UI over DevTools, restarts the app, saves screenshots
+node tests/smoke-packaged.mjs release/win-unpacked/Atelier.exe   # packaged-app smoke test
+```
+
+What the tests cannot cover: real model quality, and the interactive browser sign-in of subscription mode
+(it needs a person and a Claude account).
+
+## Known limitations
+
+- **Unsigned installer** → SmartScreen warning. Code signing needs a certificate.
+- **No auto-update** yet.
+- **Changed-files panel** tracks edits made with Claude’s file tools. Files deleted or moved through shell
+  commands are not listed there (they still appear in the command’s output).
+- **Subscription sign-in** opens a console window (Claude Code’s own flow) instead of an in-app dialog — by
+  design, so the app never touches credentials.
+- `AskUserQuestion` (Claude asking multiple-choice questions mid-task) is disabled; Claude asks in plain text
+  instead.
+- Conversation titles come from the first message (no extra model call).
+- Costs shown by the SDK are estimates and are not displayed for subscription use.
+- Only Windows x64 is packaged; the code runs on macOS/Linux in development.
+- Tested in CI and on Linux; the Windows build is produced and smoke-tested on GitHub’s Windows runner, not on a
+  physical Windows PC.
+
+## License
+
+MIT for Atelier’s own code. The Claude Agent SDK and Claude Code are governed by Anthropic’s terms
+(see `node_modules/@anthropic-ai/claude-agent-sdk/LICENSE.md`).

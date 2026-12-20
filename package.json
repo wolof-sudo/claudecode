@@ -1,0 +1,107 @@
+{
+  "name": "atelier",
+  "productName": "Atelier",
+  "version": "0.1.0",
+  "description": "Desktop chat app with a real Claude Agent SDK coding agent built in.",
+  "author": "Wolf Widmer",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "dist-electron/main.mjs",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build:main": "node scripts/build-main.mjs",
+    "build:renderer": "vite build",
+    "build": "npm run typecheck && npm run build:renderer && npm run build:main",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "start": "electron .",
+    "dist:win": "npm run build && node scripts/ensure-win-binary.mjs && electron-builder --win nsis --x64",
+    "dist:dir": "npm run build && electron-builder --dir",
+    "test:agent": "node tests/run-agent-e2e.mjs",
+    "test:ui": "node tests/ui.e2e.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.353"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "diff": "^9.0.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "highlight.js": "^11.13.0",
+    "lucide-react": "^1.94.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "rehype-highlight": "^7.0.2",
+    "remark-gfm": "^4.0.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.4",
+    "zod": "^4.6.7"
+  },
+  "build": {
+    "appId": "ch.widmer.atelier",
+    "productName": "Atelier",
+    "copyright": "Copyright © 2026 Wolf Widmer",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**",
+      "dist-electron/**",
+      "!dist-electron/**/*.map",
+      "build/icon.png",
+      "package.json"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/@anthropic-ai/claude-agent-sdk-*/**"
+    ],
+    "npmRebuild": false,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "Atelier-Setup-${version}-x64.${ext}",
+      "files": [
+        "!node_modules/@anthropic-ai/claude-agent-sdk-linux*/**",
+        "!node_modules/@anthropic-ai/claude-agent-sdk-darwin*/**",
+        "!node_modules/@anthropic-ai/claude-agent-sdk-win32-arm64/**"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Atelier",
+      "uninstallDisplayName": "Atelier",
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
+    },
+    "linux": {
+      "target": [
+        "dir"
+      ],
+      "files": [
+        "!node_modules/@anthropic-ai/claude-agent-sdk-win32*/**",
+        "!node_modules/@anthropic-ai/claude-agent-sdk-darwin*/**"
+      ]
+    }
+  }
+}

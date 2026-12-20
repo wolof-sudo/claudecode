@@ -1,0 +1,61 @@
+name: Build & test
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: sudo apt-get update && sudo apt-get install -y xvfb
+      - run: npm run build
+      - name: Agent end-to-end (real SDK + real Claude Code binary, mock model)
+        run: npm run test:agent
+      - name: UI end-to-end
+        run: npm run test:ui
+        env:
+          SHOTS: test-screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-screenshots
+          path: test-screenshots
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build installer
+        run: npm run dist:win
+      - name: Smoke-test the packaged app (launch + one real agent turn)
+        run: node tests/smoke-packaged.mjs release/win-unpacked/Atelier.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Atelier-Windows-x64-installer
+          path: release/Atelier-Setup-*.exe
+      - name: Attach installer to the GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Atelier $GITHUB_REF_NAME" --notes "Windows x64 installer. Unsigned: Windows SmartScreen will warn on first start."
+          gh release upload "$GITHUB_REF_NAME" release/Atelier-Setup-*.exe --clobber

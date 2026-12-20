@@ -1,0 +1,99 @@
+// Minimal stand-in for the Anthropic Messages API, used only by the end-to-end
+// tests. It lets the real Claude Code binary (driven by the real Agent SDK) run
+// tool calls without network access or credentials.
+//
+// Triggers in the latest user text:
+//   MAKE_FILE  -> Write tool creating notes/hello.txt
+//   EDIT_FILE  -> Edit tool changing notes/hello.txt
+//   RUN_CMD    -> Bash tool running `echo mock-output`
+//   anything else -> plain text answer that echoes the prompt
+import http from 'node:http';
+
+const port = Number(process.env.MOCK_PORT || 8787);
+const log = [];
+
+function lastUserText(body) {
+  const msgs = body.messages || [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (m.role !== 'user') continue;
+    if (typeof m.content === 'string') return { text: m.content, toolResult: false };
+    const tr = m.content.find((c) => c.type === 'tool_result');
+    if (tr) return { text: '', toolResult: true, toolContent: JSON.stringify(tr.content), isError: !!tr.is_error };
+    const t = m.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+    return { text: t, toolResult: false };
+  }
+  return { text: '', toolResult: false };
+}
+
+function plan(body) {
+  const u = lastUserText(body);
+  if (u.toolResult) {
+    return { kind: 'text', text: u.isError ? `The tool failed or was denied: ${u.toolContent.slice(0, 120)}` : `Done. Tool said: ${u.toolContent.slice(0, 200)}` };
+  }
+  // Only react to the trigger words in the *real* user prompt (ignore system reminders)
+  const t = u.text;
+  if (/MAKE_FILE/.test(t)) return { kind: 'tool', name: 'Write', input: { file_path: 'notes/hello.txt', content: 'hello from the agent\n' } };
+  if (/EDIT_FILE/.test(t)) return { kind: 'tool', name: 'Edit', input: { file_path: 'notes/hello.txt', old_string: 'hello from the agent', new_string: 'hello, edited by the agent' } };
+  if (/RUN_CMD/.test(t)) return { kind: 'tool', name: 'Bash', input: { command: 'echo mock-output > notes/cmd.txt && cat notes/cmd.txt', description: 'Write and print a test line' } };
+  const echo = t.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim().slice(-200);
+  return { kind: 'text', text: `**Mock reply.** You said: ${echo}\n\n\`\`\`js\nconsole.log("hi");\n\`\`\`` };
+}
+
+let n = 0;
+function sse(res, ev, data) {
+  res.write(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+const server = http.createServer((req, res) => {
+  let raw = '';
+  req.on('data', (c) => (raw += c));
+  req.on('end', () => {
+    log.push(`${req.method} ${req.url}`);
+    if (req.url === '/__log') {
+      res.end(JSON.stringify(log));
+      return;
+    }
+    if (!req.url.startsWith('/v1/messages') || req.url.includes('count_tokens')) {
+      if (req.url.includes('count_tokens')) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ input_tokens: 10 }));
+        return;
+      }
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ type: 'error', error: { type: 'not_found_error', message: 'mock' } }));
+      return;
+    }
+    let body = {};
+    try {
+      body = JSON.parse(raw);
+    } catch {}
+    const p = plan(body);
+    const id = `msg_mock_${++n}`;
+    const model = body.model || 'claude-mock';
+    const usage = { input_tokens: 12, output_tokens: 8, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+    if (!body.stream) {
+      const content = p.kind === 'tool' ? [{ type: 'tool_use', id: `toolu_${n}`, name: p.name, input: p.input }] : [{ type: 'text', text: p.text }];
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ id, type: 'message', role: 'assistant', model, content, stop_reason: p.kind === 'tool' ? 'tool_use' : 'end_turn', stop_sequence: null, usage }));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+    sse(res, 'message_start', { type: 'message_start', message: { id, type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage } });
+    if (p.kind === 'text') {
+      sse(res, 'content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+      const parts = p.text.match(/.{1,12}/gs) || [''];
+      for (const part of parts) sse(res, 'content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: part } });
+      sse(res, 'content_block_stop', { type: 'content_block_stop', index: 0 });
+      sse(res, 'message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 20 } });
+    } else {
+      sse(res, 'content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${n}`, name: p.name, input: {} } });
+      sse(res, 'content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(p.input) } });
+      sse(res, 'content_block_stop', { type: 'content_block_stop', index: 0 });
+      sse(res, 'message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 20 } });
+    }
+    sse(res, 'message_stop', { type: 'message_stop' });
+    res.end();
+  });
+});
+server.listen(port, '127.0.0.1', () => console.log(`mock anthropic on ${port}`));
