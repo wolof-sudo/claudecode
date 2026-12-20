@@ -14,9 +14,9 @@ import os from 'node:os';
 import type { AuthStatus } from '../shared/types.js';
 import { claudeExecutablePath, runClaude } from './claudeBinary.js';
 import type { Store } from './db.js';
+import { sanitizeChildEnv } from './env.js';
 
 const KEY_KV = 'apiKey.encrypted';
-const CREDENTIAL_ENV = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
 
 export class Auth {
   private loginRunning = false;
@@ -56,9 +56,7 @@ export class Auth {
 
   /** Environment for every Claude Code child process. Main process only. */
   async childEnv(): Promise<Record<string, string>> {
-    const env: Record<string, string> = {};
-    for (const [k, v] of Object.entries(process.env)) if (typeof v === 'string') env[k] = v;
-    for (const k of CREDENTIAL_ENV) delete env[k];
+    const env = sanitizeChildEnv(process.env);
     env.CLAUDE_AGENT_SDK_CLIENT_APP = `atelier/${this.appVersion}`;
     if (this.store.getSettings().authMode === 'apiKey') {
       const key = await this.readApiKey();
