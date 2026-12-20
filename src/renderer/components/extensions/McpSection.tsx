@@ -30,7 +30,7 @@ export function McpSection() {
     setLive(undefined);
     void load();
     void check(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [pid, version]);
 
   const statusOf = (name: string) => live?.mcp.find((m) => m.name === name);

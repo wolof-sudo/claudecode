@@ -37,7 +37,7 @@ export function PluginsSection() {
     setCat(null);
     void load();
     if (!pid) setScope('user');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [pid]);
 
   const act = async (key: string, fn: () => Promise<CliResult>) => {
