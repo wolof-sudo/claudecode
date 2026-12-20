@@ -76,7 +76,7 @@ async function run() {
   const waitText = async (text, ms = 60000) => {
     const t0 = Date.now();
     while (Date.now() - t0 < ms) {
-      if (await evaluate(`document.body.innerText.includes(${JSON.stringify(text)})`)) return true;
+      if (await evaluate(`(document.body?.innerText ?? "").includes(${JSON.stringify(text)})`)) return true;
       await sleep(300);
     }
     return false;
