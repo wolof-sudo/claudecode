@@ -15,6 +15,10 @@ const userData = path.join(root, 'userdata');
 const home = path.join(root, 'home');
 const proj = path.join(root, 'atelier-web');
 for (const d of [out, home, proj]) mkdirSync(d, { recursive: true });
+mkdirSync(path.join(proj, '.claude', 'skills', 'release-notes'), { recursive: true });
+writeFileSync(path.join(proj, '.claude', 'settings.json'), JSON.stringify({ hooks: { PostToolUse: [{ matcher: 'Edit|Write', hooks: [{ type: 'command', command: 'npx prettier --write .' }] }] } }));
+writeFileSync(path.join(proj, '.mcp.json'), JSON.stringify({ mcpServers: { postgres: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-postgres'], env: { DATABASE_URL: 'x' } } } }));
+writeFileSync(path.join(proj, '.claude', 'skills', 'release-notes', 'SKILL.md'), '---\nname: release-notes\ndescription: Drafts release notes from merged pull requests\n---\nCollect merged PRs and group them.\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function launch() {
@@ -264,6 +268,17 @@ try {
   await clickText('Projects', '[role=dialog] button');
   await clickText('atelier-web', '[role=dialog] button');
   await shot('19-light-settings-projects.png');
+  // Claude Code sections (project has its own hooks + MCP server, so it is restricted)
+  await clickText('Skills', '[role=dialog] button');
+  await shot('19b-light-settings-skills.png', 1500);
+  await clickText('New skill', '[role=dialog] button');
+  await shot('19c-light-settings-skill-editor.png');
+  await clickText('Hooks', '[role=dialog] button');
+  await shot('19d-light-settings-hooks.png', 1500);
+  await clickText('MCP servers', '[role=dialog] button');
+  await shot('19e-light-settings-mcp.png', 6000);
+  await clickText('Diagnostics', '[role=dialog] button');
+  await shot('19f-light-settings-diagnostics.png');
   await theme('dark');
   await clickText('General', '[role=dialog] button');
   await shot('20-dark-settings-general.png');

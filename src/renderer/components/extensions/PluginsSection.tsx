@@ -69,8 +69,6 @@ export function PluginsSection() {
   return (
     <div>
       <SectionHeader
-        title="Plugins"
-        desc="Plugins bundle skills, agents, slash commands, hooks and MCP servers. Atelier uses Claude Code’s own plugin manager; every install is confirmed by you, and code a marketplace wants to run is shown before it runs."
         right={
           <>
             <ProjectPicker value={pid} onChange={setPid} />
@@ -93,7 +91,7 @@ export function PluginsSection() {
             key={v}
             type="button"
             onClick={() => setTab(v)}
-            className={cx('rounded-md px-3 py-1 text-[13px] transition-colors', tab === v ? 'bg-raised text-fg shadow-sm' : 'text-muted hover:text-fg')}
+            className={cx('rounded-md px-3 py-1 text-sm transition-colors', tab === v ? 'bg-raised text-fg shadow-sm' : 'text-muted hover:text-fg')}
           >
             {l}
           </button>
@@ -101,7 +99,7 @@ export function PluginsSection() {
       </div>
 
       {!cat && loading && <Spinner label="Asking Claude Code for plugins…" />}
-      {cat?.error && <p className="mb-3 text-[13px] text-bad">{cat.error}</p>}
+      {cat?.error && <p className="mb-3 text-sm text-bad">{cat.error}</p>}
 
       {cat && tab === 'installed' && (
         <div className="space-y-2">
@@ -125,10 +123,10 @@ export function PluginsSection() {
           ))}
           {builtin.length > 0 && (
             <details className="mt-4">
-              <summary className="cursor-pointer text-[13px] text-muted">Built into Claude Code ({builtin.length})</summary>
+              <summary className="cursor-pointer text-sm text-muted">Built into Claude Code ({builtin.length})</summary>
               <div className="mt-2 space-y-1">
                 {builtin.map((p) => (
-                  <div key={p.id} className="flex items-center gap-3 rounded-lg px-3 py-1.5 text-[13px]">
+                  <div key={p.id} className="flex items-center gap-3 rounded-lg px-3 py-1.5 text-sm">
                     <span className="min-w-0 flex-1 truncate">
                       {p.name} <span className="text-faint">— {p.description}</span>
                     </span>
@@ -162,14 +160,14 @@ export function PluginsSection() {
           {available.length === 0 && <Empty>{cat.available.length ? 'No plugin matches your search.' : 'No marketplace is configured. Add one under Marketplaces.'}</Empty>}
           <div className="space-y-2">
             {available.slice(0, limit).map((p) => (
-              <div key={p.pluginId} className="flex items-start gap-3 rounded-xl border border-line px-3.5 py-3">
+              <div key={p.pluginId} className="flex items-start gap-3 rounded-lg shadow-[0_0_0_1px_var(--line-strong)] px-3.5 py-3">
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 text-[13.5px] font-medium">
+                  <div className="flex items-center gap-2 text-sm font-medium">
                     {p.name}
-                    {p.version && <span className="font-mono text-[11px] font-normal text-faint">{p.version}</span>}
+                    {p.version && <span className="font-mono text-2xs font-normal text-faint">{p.version}</span>}
                   </div>
-                  <div className="mt-0.5 line-clamp-2 text-[12.5px] text-muted">{p.description}</div>
-                  <div className="mt-1 truncate text-[11.5px] text-faint" title={p.source}>
+                  <div className="mt-0.5 line-clamp-2 text-xs text-muted">{p.description}</div>
+                  <div className="mt-1 truncate text-2xs text-faint" title={p.source}>
                     {p.marketplaceName}
                     {p.source ? ` · ${p.source}` : ''}
                   </div>
@@ -218,11 +216,11 @@ export function PluginsSection() {
           <div className="space-y-2">
             {cat.marketplaces.length === 0 && <Empty>No extra marketplaces. Claude Code’s own plugin directory is always available under Discover.</Empty>}
             {cat.marketplaces.map((m) => (
-              <div key={m.name} className="flex items-center gap-3 rounded-xl border border-line px-3.5 py-2.5">
+              <div key={m.name} className="flex items-center gap-3 rounded-lg shadow-[0_0_0_1px_var(--line-strong)] px-3.5 py-2.5">
                 <Store size={16} className="shrink-0 text-muted" />
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13.5px] font-medium">{m.name}</div>
-                  <div className="truncate font-mono text-[11.5px] text-faint">
+                  <div className="text-sm font-medium">{m.name}</div>
+                  <div className="truncate font-mono text-2xs text-faint">
                     {m.source} · {m.location}
                   </div>
                 </div>
@@ -252,12 +250,12 @@ export function PluginsSection() {
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/30 p-6" onMouseDown={(e) => e.target === e.currentTarget && setDetails(null)}>
           <div className="fade-in max-h-[80vh] w-[min(640px,90vw)] overflow-hidden rounded-2xl border border-line bg-panel shadow-xl" role="dialog" aria-label={`Details of ${details.id}`}>
             <div className="flex items-center justify-between border-b border-line px-5 py-3">
-              <span className="text-[14px] font-semibold">{details.id}</span>
+              <span className="text-sm font-semibold">{details.id}</span>
               <Button variant="ghost" onClick={() => setDetails(null)}>
                 Close
               </Button>
             </div>
-            <pre className="scroll-thin max-h-[65vh] overflow-auto whitespace-pre-wrap px-5 py-4 font-mono text-[12px]">{details.text}</pre>
+            <pre className="scroll-thin max-h-[65vh] overflow-auto whitespace-pre-wrap px-5 py-4 font-mono text-xs">{details.text}</pre>
           </div>
         </div>
       )}
@@ -281,14 +279,14 @@ function PluginRow({
   onDetails: () => void;
 }) {
   return (
-    <div className={cx('flex items-center gap-3 rounded-xl border border-line px-3.5 py-2.5', !p.enabled && 'opacity-70')}>
+    <div className={cx('flex items-center gap-3 rounded-lg shadow-[0_0_0_1px_var(--line-strong)] px-3.5 py-2.5', !p.enabled && 'opacity-70')}>
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 text-[13.5px] font-medium">
+        <div className="flex items-center gap-2 text-sm font-medium">
           {p.name}
           <ScopeBadge scope={p.scope} />
-          {p.version && p.version !== 'unknown' && <span className="font-mono text-[11px] font-normal text-faint">{p.version}</span>}
+          {p.version && p.version !== 'unknown' && <span className="font-mono text-2xs font-normal text-faint">{p.version}</span>}
         </div>
-        <div className="truncate text-[12px] text-faint">{p.marketplace ? `from ${p.marketplace}` : p.description}</div>
+        <div className="truncate text-xs text-faint">{p.marketplace ? `from ${p.marketplace}` : p.description}</div>
       </div>
       <button type="button" title="Details" aria-label={`Details of ${p.name}`} onClick={onDetails} className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg">
         <Info size={14} />

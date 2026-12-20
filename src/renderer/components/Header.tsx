@@ -3,6 +3,7 @@ import type { EffortChoice } from '../../shared/types';
 import { api } from '../api';
 import { openSettings, setState, useStore } from '../store';
 import { IconButton, StatusDot, type MenuOption } from './ui';
+import { TrustBadge } from './extensions/TrustPanel';
 
 const EFFORT_LABEL: Record<string, string> = {
   default: 'Auto',
@@ -72,6 +73,7 @@ export function Header() {
             <span className="truncate">{project.name}</span>
           </button>
         )}
+        {project && <TrustBadge projectId={project.id} />}
       </div>
       {currentId && auth && !auth.loggedIn && (
         <button

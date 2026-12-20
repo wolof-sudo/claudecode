@@ -1,8 +1,9 @@
 // Shared building blocks for the Claude Code extension sections in Settings.
-import { Folder, Globe, Loader2 } from 'lucide-react';
+// Visual language follows the redesign (Settings.tsx Group/Row, ui.tsx tokens).
+import { Folder, Globe } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { errMsg, toast, useStore } from '../../store';
-import { Dropdown, cx } from '../ui';
+import { errMsg, setState, toast, useStore } from '../../store';
+import { Dropdown, Spinner as UiSpinner, StatusDot as UiStatusDot, cx } from '../ui';
 
 /** "Everywhere" (user scope) or one project. Remembered across sections while Settings is open. */
 let lastScopeProject: string | null = null;
@@ -28,10 +29,11 @@ export function ProjectPicker({ value, onChange, label = 'Show for' }: { value: 
     <Dropdown
       label={label}
       align="right"
+      variant="field"
       icon={value ? <Folder size={14} /> : <Globe size={14} />}
       value={value ?? ''}
       options={[
-        { value: '', label: 'All projects (global)', hint: 'Your user-level Claude Code configuration' },
+        { value: '', label: 'Global only', hint: 'Your user-level Claude Code configuration' },
         ...projects.map((p) => ({ value: p.id, label: p.name, hint: `Global plus ${p.path}` })),
       ]}
       onChange={(v) => onChange(v || null)}
@@ -39,26 +41,29 @@ export function ProjectPicker({ value, onChange, label = 'Show for' }: { value: 
   );
 }
 
-export function SectionHeader({ title, desc, right }: { title: string; desc?: ReactNode; right?: ReactNode }) {
+/** Toolbar above a section's content. The section title itself comes from the Settings header. */
+export function SectionHeader({ desc, right }: { title?: string; desc?: ReactNode; right?: ReactNode }) {
   return (
-    <div className="mb-4 flex items-start gap-4">
-      <div className="min-w-0 flex-1">
-        <h3 className="mb-1 text-[16px] font-semibold">{title}</h3>
-        {desc && <p className="text-[13px] leading-relaxed text-muted">{desc}</p>}
-      </div>
-      {right && <div className="flex shrink-0 items-center gap-1 pr-8">{right}</div>}
+    <div className="mb-4 flex items-center gap-3">
+      <div className="min-w-0 flex-1 text-xs leading-relaxed text-muted">{desc}</div>
+      {right && <div className="flex shrink-0 items-center gap-1">{right}</div>}
     </div>
   );
 }
 
+/** Same frame as Settings' Group. */
+export const cardCls = 'rounded-lg shadow-[0_0_0_1px_var(--line-strong)]';
+export const rowCls = 'border-b border-line px-4 py-3 last:border-0';
+
+export function Card({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cx(cardCls, className)}>{children}</div>;
+}
+
 export function ScopeBadge({ scope }: { scope: string }) {
-  const label = scope === 'user' ? 'Global' : scope === 'project' ? 'Project' : scope === 'local' ? 'Local' : scope;
+  const label = scope === 'user' ? 'Global' : scope === 'project' ? 'Project' : scope === 'local' ? 'Local' : scope === 'plugin' ? 'Plugin' : scope;
   return (
     <span
-      className={cx(
-        'rounded px-1.5 py-0.5 text-[11px] font-medium',
-        scope === 'user' ? 'bg-hover text-muted' : 'bg-accent-soft text-accent',
-      )}
+      className={cx('rounded px-1.5 py-px text-2xs font-medium', scope === 'user' ? 'bg-hover text-muted' : 'bg-accent-soft text-accent')}
       title={scope === 'local' ? 'Only for you, in this project (not shared through the repository)' : undefined}
     >
       {label}
@@ -67,36 +72,37 @@ export function ScopeBadge({ scope }: { scope: string }) {
 }
 
 export function StatusDot({ status }: { status: string }) {
-  const color = status === 'connected' || status === 'ok' ? 'bg-good' : status === 'failed' ? 'bg-bad' : status === 'needs-auth' ? 'bg-accent' : 'bg-faint';
-  return <span className={cx('inline-block h-2 w-2 shrink-0 rounded-full', color)} />;
+  const tone = status === 'connected' || status === 'ok' ? 'good' : status === 'failed' ? 'bad' : status === 'needs-auth' ? 'accent' : 'idle';
+  return <UiStatusDot tone={tone} pulse={status === 'pending'} />;
 }
 
 export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (
     <label className="block">
-      <span className="mb-1 block text-[13px] font-medium">{label}</span>
+      <span className="mb-1 block text-xs font-medium text-fg">{label}</span>
       {children}
-      {hint && <span className="mt-1 block text-[12px] leading-snug text-faint">{hint}</span>}
+      {hint && <span className="mt-1 block text-2xs leading-snug text-faint">{hint}</span>}
     </label>
   );
 }
 
-export const inputCls = 'h-9 w-full rounded-lg border border-line-strong bg-panel px-3 text-[13.5px] outline-none focus:border-fg/40 disabled:opacity-60';
-export const areaCls = 'scroll-thin w-full rounded-lg border border-line-strong bg-panel p-3 font-mono text-[12.5px] leading-relaxed outline-none focus:border-fg/40';
+const focusRing = 'outline-none transition-shadow focus-visible:outline-none focus:shadow-[0_0_0_1px_var(--accent),0_0_0_4px_var(--accent-soft)] disabled:opacity-60';
+export const inputCls = `h-8 w-full rounded-md bg-raised px-3 text-sm shadow-[0_0_0_1px_var(--line-strong)] ${focusRing}`;
+export const areaCls = `scroll-thin w-full rounded-md bg-code p-3 font-mono text-xs leading-[1.6] shadow-[0_0_0_1px_var(--line-strong)] ${focusRing}`;
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <div className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-[13px] text-muted">{children}</div>;
+  return <div className={cx(cardCls, 'px-6 py-8 text-center text-sm text-muted')}>{children}</div>;
 }
 
 export function Spinner({ label }: { label?: string }) {
   return (
-    <div className="flex items-center gap-2 py-4 text-[13px] text-muted">
-      <Loader2 size={14} className="animate-spin" /> {label ?? 'Loading…'}
+    <div className="flex items-center gap-2 py-4 text-sm text-muted">
+      <UiSpinner /> {label ?? 'Loading…'}
     </div>
   );
 }
 
-/** Runs an action, shows errors as a toast, and returns whether it succeeded. */
+/** Runs an action, shows errors as a toast, and returns the result (undefined on error). */
 export async function attempt<T>(fn: () => Promise<T>, okMsg?: string | ((r: T) => string | null)): Promise<T | undefined> {
   try {
     const r = await fn();
@@ -113,9 +119,12 @@ export function RestrictedNote({ projectId }: { projectId: string | null }) {
   const t = useStore((s) => (projectId ? s.trust[projectId] : undefined));
   if (!projectId || !t || t.status === 'none' || t.status === 'trusted') return null;
   return (
-    <p className="mb-3 rounded-lg border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-accent-soft px-3 py-2 text-[12.5px] leading-relaxed">
-      This project is <b>{t.status === 'changed' ? 'not trusted since its configuration changed' : 'not trusted'}</b>. Its own settings, hooks, MCP servers, skills, agents and commands are listed here
-      but Claude Code does not load them until you trust the project (Settings → Projects).
+    <p className="mb-4 rounded-md bg-accent-soft px-3 py-2.5 text-xs leading-relaxed text-fg">
+      This project is <b>{t.status === 'changed' ? 'not trusted since its configuration changed' : 'not trusted'}</b>. Its own hooks, MCP servers, skills, agents and commands are listed here,
+      but Claude Code does not load them until you trust the project.{' '}
+      <button type="button" className="font-medium text-accent underline-offset-2 hover:underline" onClick={() => setState({ settingsSection: 'projects' })}>
+        Review in Projects
+      </button>
     </p>
   );
 }

@@ -5,9 +5,14 @@ import { ActivityGroup } from './Activity';
 import { AttachmentChip } from './Composer';
 import { CopyButton, Markdown } from './Markdown';
 import { Button, Kbd, cx } from './ui';
+import { NoticeLine, RestoreFilesButton, UsageLine } from './extensions/ChatExtras';
 
 type ToolBlock = Extract<Block, { type: 'tool' }>;
-type Segment = { kind: 'text'; text: string } | { kind: 'thinking'; text: string } | { kind: 'tools'; tools: ToolBlock[] };
+type Segment =
+  | { kind: 'text'; text: string }
+  | { kind: 'thinking'; text: string }
+  | { kind: 'tools'; tools: ToolBlock[] }
+  | { kind: 'notice'; notice: Extract<Block, { type: 'notice' }> };
 
 function segment(blocks: Block[]): Segment[] {
   const out: Segment[] = [];
@@ -18,6 +23,8 @@ function segment(blocks: Block[]): Segment[] {
       else out.push({ kind: 'tools', tools: [b] });
     } else if (b.type === 'text') {
       if (b.text) out.push({ kind: 'text', text: b.text });
+    } else if (b.type === 'notice') {
+      out.push({ kind: 'notice', notice: b });
     } else if (b.text) out.push({ kind: 'thinking', text: b.text });
   }
   return out;
@@ -76,11 +83,13 @@ export function AssistantMessage({
   live,
   error,
   onRegenerate,
+  meta,
 }: {
   blocks: Block[];
   live: boolean;
   error?: string | null;
   onRegenerate?: () => void;
+  meta?: ChatMessage['meta'];
 }) {
   const segs = segment(blocks);
   const fullText = blocks
@@ -98,6 +107,8 @@ export function AssistantMessage({
           </div>
         ) : s.kind === 'thinking' ? (
           <Thinking key={i} text={s.text} live={live && i === segs.length - 1} />
+        ) : s.kind === 'notice' ? (
+          <NoticeLine key={i} n={s.notice} />
         ) : (
           <ActivityGroup key={i} tools={s.tools} />
         ),
@@ -123,7 +134,7 @@ export function AssistantMessage({
             )}
           </div>
         ))}
-      {!live && (fullText || onRegenerate) && (
+      {!live && (fullText || onRegenerate || meta) && (
         <div className="-ml-2 mt-1 flex h-7 items-center gap-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/msg:opacity-100">
           {fullText && <CopyButton text={fullText} />}
           {onRegenerate && !error && (
@@ -131,13 +142,24 @@ export function AssistantMessage({
               Retry
             </ActionButton>
           )}
+          <UsageLine meta={meta} />
         </div>
       )}
     </article>
   );
 }
 
-export function UserMessage({ message, onEdit, canEdit }: { message: ChatMessage; onEdit: (text: string) => void; canEdit: boolean }) {
+export function UserMessage({
+  message,
+  onEdit,
+  canEdit,
+  canRestore,
+}: {
+  message: ChatMessage;
+  onEdit: (text: string) => void;
+  canEdit: boolean;
+  canRestore?: boolean;
+}) {
   const text = message.blocks.map((b) => (b.type === 'text' ? b.text : '')).join('');
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(text);
@@ -206,6 +228,7 @@ export function UserMessage({ message, onEdit, canEdit }: { message: ChatMessage
             Edit
           </ActionButton>
         )}
+        {canRestore && <RestoreFilesButton conversationId={message.conversationId} messageId={message.id} />}
       </div>
     </div>
   );

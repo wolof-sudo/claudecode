@@ -1,5 +1,12 @@
 import {
+  Activity,
+  Blocks,
+  Bot,
   Cpu,
+  Plug,
+  Sparkles,
+  SquareSlash,
+  Webhook,
   ExternalLink,
   FolderOpen,
   HardDrive,
@@ -21,8 +28,10 @@ import { api } from '../api';
 import { askConfirm, errMsg, refreshAuth, refreshProjects, setState, toast, updateSettings, useStore } from '../store';
 import { useModelControls } from './Header';
 import { Button, Dialog, Dropdown, IconButton, Kbd, Segmented, Spinner, StatusDot, Toggle, cx } from './ui';
+import { EXTENSION_TITLES, ExtensionSection, isExtensionSection, type ExtensionSectionId } from './extensions/ExtensionSection';
+import { TrustPanel } from './extensions/TrustPanel';
 
-type SectionId = 'general' | 'appearance' | 'shortcuts' | 'account' | 'models' | 'permissions' | 'projects' | 'storage' | 'about';
+type SectionId = 'general' | 'appearance' | 'shortcuts' | 'account' | 'models' | 'permissions' | 'projects' | 'storage' | 'about' | ExtensionSectionId;
 
 const GROUPS: { label: string; items: [SectionId, string, LucideIcon][] }[] = [
   {
@@ -42,9 +51,21 @@ const GROUPS: { label: string; items: [SectionId, string, LucideIcon][] }[] = [
     ],
   },
   {
+    label: 'Claude Code',
+    items: [
+      ['plugins', 'Plugins', Blocks],
+      ['mcp', 'MCP servers', Plug],
+      ['skills', 'Skills', Sparkles],
+      ['agents', 'Agents', Bot],
+      ['commands', 'Slash commands', SquareSlash],
+      ['hooks', 'Hooks', Webhook],
+    ],
+  },
+  {
     label: 'Workspace',
     items: [
       ['projects', 'Projects', FolderGit2],
+      ['diagnostics', 'Diagnostics', Activity],
       ['storage', 'Storage', HardDrive],
       ['about', 'About', Info],
     ],
@@ -64,6 +85,7 @@ const TITLES: Record<SectionId, [string, string?]> = {
   projects: ['Projects', 'Removing a project only removes it from Atelier. Files on disk are not touched.'],
   storage: ['Storage', 'Everything Atelier keeps lives on this computer.'],
   about: ['About Atelier'],
+  ...EXTENSION_TITLES,
 };
 
 /* ------------------------------------------------------------ layout bits */
@@ -301,6 +323,7 @@ function ProjectsSection() {
         </div>
       )}
       {projects.length > 0 && !sel && <p className="mt-3 text-xs text-faint">Select a project to edit its CLAUDE.md.</p>}
+      {sel && <TrustPanel project={sel} />}
       {sel && (
         <div className="enter mt-6">
           <div className="flex items-baseline justify-between gap-3">
@@ -586,6 +609,7 @@ export function SettingsModal() {
             )}
 
             {section === 'projects' && <ProjectsSection />}
+            {isExtensionSection(section) && <ExtensionSection id={section} />}
 
             {section === 'storage' && (
               <>

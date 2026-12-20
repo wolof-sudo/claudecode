@@ -5,6 +5,7 @@ import { api } from '../api';
 import { updateSettings, useStore } from '../store';
 import { useModelControls } from './Header';
 import { Dropdown, IconButton, cx } from './ui';
+import { useSlashMenu } from './extensions/SlashMenu';
 
 const MODE_OPTIONS: { value: PermissionModeChoice; label: string; hint: string }[] = [
   { value: 'default', label: 'Ask before changes', hint: 'Claude asks before editing files or running commands.' },
@@ -63,6 +64,7 @@ export function Composer({
   const { settings, modelOptions, effortOptions, effortSupported } = useModelControls();
   const [text, setText] = useState('');
   const ta = useRef<HTMLTextAreaElement>(null);
+  const slash = useSlashMenu(text, setText);
 
   useLayoutEffect(() => {
     const el = ta.current;
@@ -91,10 +93,11 @@ export function Composer({
           if (e.target === e.currentTarget) (e.preventDefault(), ta.current?.focus());
         }}
         className={cx(
-          'rounded-xl bg-panel shadow-[var(--shadow-composer),0_0_0_1px_var(--line-strong)] transition-shadow duration-150',
+          'relative rounded-xl bg-panel shadow-[var(--shadow-composer),0_0_0_1px_var(--line-strong)] transition-shadow duration-150',
           'focus-within:shadow-[var(--shadow-composer),0_0_0_1px_color-mix(in_srgb,var(--accent)_55%,transparent),0_0_0_4px_var(--accent-soft)]',
         )}
       >
+        {slash.menu}
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-3 pt-3">
             {attachments.map((p) => (
@@ -107,6 +110,7 @@ export function Composer({
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
+            if (slash.onKeyDown(e)) return;
             const sendKey = settings?.sendWithEnter ? e.key === 'Enter' && !e.shiftKey : e.key === 'Enter' && (e.ctrlKey || e.metaKey);
             if (sendKey && !e.nativeEvent.isComposing) {
               e.preventDefault();

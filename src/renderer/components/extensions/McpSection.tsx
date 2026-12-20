@@ -78,8 +78,6 @@ export function McpSection() {
   return (
     <div>
       <SectionHeader
-        title="MCP servers"
-        desc="MCP servers give Claude extra tools (databases, browsers, company systems). Atelier writes them with Claude Code’s own “claude mcp” commands; secrets stay in Claude Code’s config and are never shown here."
         right={
           <>
             <ProjectPicker value={pid} onChange={setPid} />
@@ -90,26 +88,26 @@ export function McpSection() {
         }
       />
       <RestrictedNote projectId={pid} />
-      {live?.error && <p className="mb-3 text-[13px] text-bad">Status check failed: {live.error}</p>}
+      {live?.error && <p className="mb-3 text-sm text-bad">Status check failed: {live.error}</p>}
       {!servers && <Spinner />}
       {servers && servers.length === 0 && pluginServers.length === 0 && !editing && <Empty>No MCP servers configured{pid ? ' for this project or globally' : ''}.</Empty>}
       <div className="space-y-2">
         {servers?.map((s) => {
           const st = statusOf(s.name);
           return (
-            <div key={`${s.scope}-${s.name}`} className="rounded-xl border border-line px-3.5 py-2.5">
+            <div key={`${s.scope}-${s.name}`} className="rounded-lg shadow-[0_0_0_1px_var(--line-strong)] px-3.5 py-2.5">
               <div className="flex items-center gap-3">
                 <StatusDot status={st?.status ?? (checking ? 'pending' : 'unknown')} />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 text-[13.5px] font-medium">
+                  <div className="flex items-center gap-2 text-sm font-medium">
                     {s.name} <ScopeBadge scope={s.scope} />
-                    <span className="font-mono text-[11px] font-normal text-faint">{s.type}</span>
+                    <span className="font-mono text-2xs font-normal text-faint">{s.type}</span>
                   </div>
-                  <div className="truncate font-mono text-[11.5px] text-faint" title={s.type === 'stdio' ? [s.command, ...s.args].join(' ') : s.url}>
+                  <div className="truncate font-mono text-2xs text-faint" title={s.type === 'stdio' ? [s.command, ...s.args].join(' ') : s.url}>
                     {s.type === 'stdio' ? [s.command, ...s.args].join(' ') : s.url}
                   </div>
                 </div>
-                <span className="text-[12px] text-muted">{st ? st.status : checking ? 'checking…' : ''}</span>
+                <span className="text-xs text-muted">{st ? st.status : checking ? 'checking…' : ''}</span>
                 {s.type !== 'stdio' && (
                   <>
                     <button
@@ -165,11 +163,11 @@ export function McpSection() {
                   <Trash2 size={14} />
                 </button>
               </div>
-              {st?.error && <p className="mt-1.5 pl-5 text-[12px] text-bad">{st.error}</p>}
+              {st?.error && <p className="mt-1.5 pl-5 text-xs text-bad">{st.error}</p>}
               {st && st.tools.length > 0 && (
                 <details className="mt-1.5 pl-5">
-                  <summary className="cursor-pointer text-[12px] text-muted">{st.tools.length} tools</summary>
-                  <ul className="mt-1 space-y-0.5 text-[12px]">
+                  <summary className="cursor-pointer text-xs text-muted">{st.tools.length} tools</summary>
+                  <ul className="mt-1 space-y-0.5 text-xs">
                     {st.tools.map((t) => (
                       <li key={t.name}>
                         <span className="font-mono">{t.name}</span>
@@ -183,15 +181,15 @@ export function McpSection() {
           );
         })}
         {pluginServers.map((m) => (
-          <div key={`live-${m.name}`} className="flex items-center gap-3 rounded-xl border border-line px-3.5 py-2.5">
+          <div key={`live-${m.name}`} className="flex items-center gap-3 rounded-lg shadow-[0_0_0_1px_var(--line-strong)] px-3.5 py-2.5">
             <StatusDot status={m.status} />
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 text-[13.5px] font-medium">
+              <div className="flex items-center gap-2 text-sm font-medium">
                 {m.name} <ScopeBadge scope={m.source === 'plugin' ? 'plugin' : (m.scope ?? m.source ?? 'other')} />
               </div>
-              <div className="text-[11.5px] text-faint">{m.source === 'plugin' ? 'Provided by a plugin (manage it under Plugins)' : `From ${m.scope ?? m.source ?? 'Claude Code'}`}</div>
+              <div className="text-2xs text-faint">{m.source === 'plugin' ? 'Provided by a plugin (manage it under Plugins)' : `From ${m.scope ?? m.source ?? 'Claude Code'}`}</div>
             </div>
-            <span className="text-[12px] text-muted">{m.status}</span>
+            <span className="text-xs text-muted">{m.status}</span>
           </div>
         ))}
       </div>
@@ -203,9 +201,9 @@ export function McpSection() {
       )}
 
       {editing && (
-        <div className="mt-4 space-y-3 rounded-xl border border-line-strong bg-raised p-4">
+        <div className="mt-4 space-y-3 rounded-lg bg-raised p-4 shadow-[0_0_0_1px_var(--line-strong)]">
           <div className="flex items-center justify-between">
-            <span className="text-[14px] font-semibold">{editing.isNew ? 'New MCP server' : `Edit ${editing.input.replaces}`}</span>
+            <span className="text-sm font-semibold">{editing.isNew ? 'New MCP server' : `Edit ${editing.input.replaces}`}</span>
             <button type="button" aria-label="Close" onClick={() => setEditing(null)} className="rounded-md p-1 text-muted hover:bg-hover hover:text-fg">
               <X size={16} />
             </button>
@@ -251,7 +249,7 @@ export function McpSection() {
                 <input className={inputCls} value={editing.input.command} onChange={(e) => setEditing({ ...editing, input: { ...editing.input, command: e.target.value } })} placeholder="npx" />
               </Field>
               <Field label="Arguments" hint="One per line.">
-                <textarea className={cx(inputCls, 'h-20 py-2 font-mono text-[12.5px]')} value={editing.argsText} onChange={(e) => setEditing({ ...editing, argsText: e.target.value })} placeholder={'-y\n@modelcontextprotocol/server-filesystem\nC:\\Users\\me\\Documents'} />
+                <textarea className={cx(inputCls, 'h-20 py-2 font-mono text-xs')} value={editing.argsText} onChange={(e) => setEditing({ ...editing, argsText: e.target.value })} placeholder={'-y\n@modelcontextprotocol/server-filesystem\nC:\\Users\\me\\Documents'} />
               </Field>
               <KvEditor label="Environment variables" rows={editing.env} onChange={(env) => setEditing({ ...editing, env })} />
             </>
@@ -261,7 +259,7 @@ export function McpSection() {
                 <input className={inputCls} value={editing.input.url} onChange={(e) => setEditing({ ...editing, input: { ...editing.input, url: e.target.value } })} placeholder="https://example.com/mcp" />
               </Field>
               <KvEditor label="Headers" rows={editing.headers} onChange={(headers) => setEditing({ ...editing, headers })} />
-              <p className="text-[12px] text-faint">Servers that use OAuth need no header: save the server, then use the key button to sign in.</p>
+              <p className="text-xs text-faint">Servers that use OAuth need no header: save the server, then use the key button to sign in.</p>
             </>
           )}
           <div className="flex justify-end gap-2">
@@ -281,15 +279,15 @@ export function McpSection() {
 function KvEditor({ label, rows, onChange }: { label: string; rows: KV; onChange: (r: KV) => void }) {
   return (
     <div>
-      <div className="mb-1 text-[13px] font-medium">{label}</div>
+      <div className="mb-1 text-sm font-medium">{label}</div>
       <div className="space-y-1.5">
         {rows.map((r, i) => (
           <div key={i} className="flex gap-2">
-            <input className={cx(inputCls, 'w-[40%] font-mono text-[12.5px]')} value={r.k} onChange={(e) => onChange(rows.map((x, j) => (j === i ? { ...x, k: e.target.value } : x)))} placeholder="NAME" aria-label={`${label} name`} />
+            <input className={cx(inputCls, 'w-[40%] font-mono text-xs')} value={r.k} onChange={(e) => onChange(rows.map((x, j) => (j === i ? { ...x, k: e.target.value } : x)))} placeholder="NAME" aria-label={`${label} name`} />
             <input
               type="password"
               autoComplete="off"
-              className={cx(inputCls, 'flex-1 font-mono text-[12.5px]')}
+              className={cx(inputCls, 'flex-1 font-mono text-xs')}
               value={r.v}
               onChange={(e) => onChange(rows.map((x, j) => (j === i ? { ...x, v: e.target.value } : x)))}
               placeholder={r.stored ? '•••••• (stored, leave empty to keep)' : 'value'}

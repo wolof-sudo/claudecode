@@ -185,13 +185,14 @@ export function ChatView() {
               <div className="mx-auto max-w-[740px] px-6 pb-10 pt-6 max-[900px]:px-4">
                 {messages.map((m, i) =>
                   m.role === 'user' ? (
-                    <UserMessage key={m.id} message={m} canEdit={!running} onEdit={(text) => void send(text, (m.attachments ?? []).map((a) => a.path), m.id)} />
+                    <UserMessage key={m.id} message={m} canEdit={!running} canRestore={!running && !!conv?.projectId && !!m.sdkUuid} onEdit={(text) => void send(text, (m.attachments ?? []).map((a) => a.path), m.id)} />
                   ) : (
                     <AssistantMessage
                       key={m.id}
                       blocks={m.blocks}
                       live={false}
                       error={m.error}
+                      meta={m.meta}
                       onRegenerate={
                         !running && m.id === lastAssistantId && lastUserIdx >= 0 && lastUserIdx < i
                           ? () => {
