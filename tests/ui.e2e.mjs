@@ -108,6 +108,7 @@ try {
   check('bridge exposes no credentials API', (await ui.evaluate('JSON.stringify(Object.keys(window.atelier.auth))')) === '["status","login","logout","setApiKey","clearApiKey","openTerminal","probe"]');
   await ui.shot('01-empty-not-connected.png');
 
+  await ui.waitText('Connect a Claude subscription', 30000); // auth status loads asynchronously
   await ui.click('Connect');
   check('settings opens on account', await ui.waitText('Account & Authentication'));
   await ui.shot('02-account-subscription.png');

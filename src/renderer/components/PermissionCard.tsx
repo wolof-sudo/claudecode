@@ -154,7 +154,7 @@ function ToolCard({ r, active }: { r: PermissionRequest; active: boolean }) {
           </Button>
         )}
         <Button variant="primary" onClick={() => answerPermission(r.requestId, 'allow')}>
-          Allow once {active && <Kbd className="text-accent-fg/80 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]">Enter</Kbd>}
+          Allow once {active && <Kbd onAccent>Enter</Kbd>}
         </Button>
       </div>
     </div>

@@ -532,11 +532,14 @@ export function Dialog({
 }
 
 /* ------------------------------------------------------------------- misc */
-export function Kbd({ children, className }: { children: ReactNode; className?: string }) {
+export function Kbd({ children, className, onAccent }: { children: ReactNode; className?: string; onAccent?: boolean }) {
   return (
     <kbd
       className={cx(
-        'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-xs px-1 font-sans text-2xs font-medium text-muted shadow-[inset_0_0_0_1px_var(--line-strong),inset_0_-1px_0_var(--line-strong)]',
+        'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-xs px-1 font-sans text-2xs font-medium',
+        onAccent
+          ? 'text-accent-fg/85 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.35)]'
+          : 'text-muted shadow-[inset_0_0_0_1px_var(--line-strong),inset_0_-1px_0_var(--line-strong)]',
         className,
       )}
     >
