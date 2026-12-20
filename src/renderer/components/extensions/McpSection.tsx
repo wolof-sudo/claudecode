@@ -90,7 +90,7 @@ export function McpSection() {
       <RestrictedNote projectId={pid} />
       {live?.error && <p className="mb-3 text-sm text-bad">Status check failed: {live.error}</p>}
       {!servers && <Spinner />}
-      {servers && servers.length === 0 && pluginServers.length === 0 && !editing && <Empty>No MCP servers configured{pid ? ' for this project or globally' : ''}.</Empty>}
+      {servers && servers.length === 0 && pluginServers.length === 0 && !editing && <Empty mascot="curious">No MCP servers configured{pid ? ' for this project or globally' : ''}.</Empty>}
       <div className="space-y-2">
         {servers?.map((s) => {
           const st = statusOf(s.name);

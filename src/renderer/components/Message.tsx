@@ -1,9 +1,11 @@
-import { Brain, ChevronRight, CircleAlert, Pencil, RotateCcw } from 'lucide-react';
+import { Brain, ChevronRight, Pencil, RotateCcw } from 'lucide-react';
 import { useState } from 'react';
 import type { Block, ChatMessage } from '../../shared/types';
 import { ActivityGroup } from './Activity';
 import { AttachmentChip } from './Composer';
 import { CopyButton, Markdown } from './Markdown';
+import { Mascot } from './mascot/Mascot';
+import { LiveMascot } from './mascot/MascotParts';
 import { Button, Kbd, cx } from './ui';
 import { NoticeLine, RestoreFilesButton, UsageLine } from './extensions/ChatExtras';
 
@@ -51,16 +53,6 @@ function Thinking({ text, live }: { text: string; live: boolean }) {
           <div className="ml-[16px] mt-1 whitespace-pre-wrap border-l border-line-strong py-1 pl-[22px] text-sm leading-relaxed text-muted">{text}</div>
         </div>
       </div>
-    </div>
-  );
-}
-
-export function WorkingDots() {
-  return (
-    <div className="working-dots flex h-8 items-center gap-1 pl-[11px]" role="status" aria-label="Claude is working">
-      <span className="h-[5px] w-[5px] rounded-full bg-accent" />
-      <span className="h-[5px] w-[5px] rounded-full bg-accent" />
-      <span className="h-[5px] w-[5px] rounded-full bg-accent" />
     </div>
   );
 }
@@ -113,7 +105,7 @@ export function AssistantMessage({
           <ActivityGroup key={i} tools={s.tools} />
         ),
       )}
-      {live && (segs.length === 0 || last?.kind === 'tools') && <WorkingDots />}
+      {live && (segs.length === 0 || last?.kind === 'tools') && <LiveMascot thinking={segs.length === 0} />}
       {error &&
         (stopped ? (
           <p className="mt-2 flex items-center gap-2 text-xs text-faint">
@@ -122,7 +114,7 @@ export function AssistantMessage({
           </p>
         ) : (
           <div role="alert" className="enter mt-3 flex items-start gap-3 rounded-lg bg-bad-soft px-3.5 py-3 text-sm">
-            <CircleAlert size={15} className="mt-[3px] shrink-0 text-bad" />
+            <Mascot state="error" size={22} animated className="-mt-px" />
             <div className="min-w-0 flex-1">
               <p className="font-medium text-fg">This turn didn’t finish</p>
               <p className="mt-0.5 whitespace-pre-wrap break-words text-muted">{error}</p>

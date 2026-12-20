@@ -3,7 +3,8 @@
 import { Folder, Globe } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { errMsg, setState, toast, useStore } from '../../store';
-import { Dropdown, Spinner as UiSpinner, StatusDot as UiStatusDot, cx } from '../ui';
+import { Mascot, type MascotState } from '../mascot/Mascot';
+import { Dropdown, StatusDot as UiStatusDot, cx } from '../ui';
 
 /** "Everywhere" (user scope) or one project. Remembered across sections while Settings is open. */
 let lastScopeProject: string | null = null;
@@ -90,14 +91,20 @@ const focusRing = 'outline-none transition-shadow focus-visible:outline-none foc
 export const inputCls = `h-8 w-full rounded-md bg-raised px-3 text-sm shadow-[0_0_0_1px_var(--line-strong)] ${focusRing}`;
 export const areaCls = `scroll-thin w-full rounded-md bg-code p-3 font-mono text-xs leading-[1.6] shadow-[0_0_0_1px_var(--line-strong)] ${focusRing}`;
 
-export function Empty({ children }: { children: ReactNode }) {
-  return <div className={cx(cardCls, 'px-6 py-8 text-center text-sm text-muted')}>{children}</div>;
+/** Empty list. Pass `mascot` only for the "nothing set up yet" moments, not for empty search results. */
+export function Empty({ children, mascot }: { children: ReactNode; mascot?: MascotState }) {
+  return (
+    <div className={cx(cardCls, 'mascot-host px-6 py-8 text-center text-sm text-muted')}>
+      {mascot && <Mascot state={mascot} size={36} interactive className="mb-2" />}
+      <div>{children}</div>
+    </div>
+  );
 }
 
 export function Spinner({ label }: { label?: string }) {
   return (
     <div className="flex items-center gap-2 py-4 text-sm text-muted">
-      <UiSpinner /> {label ?? 'Loading…'}
+      <Mascot state="working" size={20} animated /> {label ?? 'Loading…'}
     </div>
   );
 }

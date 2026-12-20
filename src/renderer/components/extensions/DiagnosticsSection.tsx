@@ -55,7 +55,7 @@ export function DiagnosticsSection() {
         }
       />
       {shown.length === 0 ? (
-        <Empty>Nothing to show. Hook runs, MCP problems and plugin errors appear here while you chat.</Empty>
+        <Empty mascot="happy">Nothing to show. Hook runs, MCP problems and plugin errors appear here while you chat.</Empty>
       ) : (
         <Card>
           {shown.map((e) => (

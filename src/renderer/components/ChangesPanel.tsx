@@ -4,6 +4,7 @@ import type { FileChange } from '../../shared/types';
 import { api } from '../api';
 import { setState, useStore } from '../store';
 import { ChangeStat, DiffView } from './Activity';
+import { MascotEmpty } from './mascot/MascotParts';
 import { IconButton, cx } from './ui';
 
 interface Agg {
@@ -71,7 +72,7 @@ export function ChangesPanel() {
         Edits made with Claude’s file tools in this chat. Files changed through shell commands, for example deleted or moved, are not listed.
       </p>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto border-t border-line px-2 pb-4 pt-2">
-        {files.length === 0 && <p className="px-2 py-10 text-center text-sm text-muted">No file changes yet.</p>}
+        {files.length === 0 && <MascotEmpty state="sleeping" title="No file changes yet." size={36} />}
         {files.map((f) => {
           const k = KIND[f.kind];
           const isOpen = open === f.path;

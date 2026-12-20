@@ -5,7 +5,8 @@ import { addProject, newChat, openSettings, send, stop, useStore } from '../stor
 import { Composer } from './Composer';
 import { AssistantMessage, UserMessage } from './Message';
 import { PermissionCard } from './PermissionCard';
-import { Button, Logo, cx, useDelayed } from './ui';
+import { GreetingMascot, TurnReaction } from './mascot/MascotParts';
+import { Button, cx, useDelayed } from './ui';
 
 function TranscriptSkeleton() {
   return (
@@ -28,6 +29,7 @@ function TranscriptSkeleton() {
 export function ChatView() {
   const currentId = useStore((s) => s.currentId);
   const conv = useStore((s) => s.conversations.find((c) => c.id === s.currentId));
+  const conversations = useStore((s) => s.conversations);
   const draftProjectId = useStore((s) => s.draftProjectId);
   const projects = useStore((s) => s.projects);
   const messagesRaw = useStore((s) => (s.currentId ? s.messages[s.currentId] : undefined));
@@ -129,7 +131,11 @@ export function ChatView() {
         <div className="scroll-thin flex flex-1 flex-col overflow-y-auto">
           <div className="m-auto flex w-full flex-col items-center py-10">
             <div className="enter mb-8 flex w-full max-w-[780px] flex-col items-start px-6 max-[900px]:px-4">
-              <Logo size={26} />
+              <GreetingMascot
+                projectName={project?.name ?? null}
+                freshProject={!!project && !conversations.some((c) => c.projectId === project.id)}
+                loggedIn={auth?.loggedIn ?? true}
+              />
               <h2 className="mt-5 font-display text-2xl font-semibold tracking-[-0.022em] text-fg max-[900px]:text-xl">
                 {project ? `What should we build in ${project.name}?` : 'What are we making today?'}
               </h2>
@@ -209,6 +215,7 @@ export function ChatView() {
                 {permissions.map((p, i) => (
                   <PermissionCard key={p.requestId} r={p} active={i === 0} />
                 ))}
+                <TurnReaction conversationId={currentId} />
               </div>
             )}
           </div>

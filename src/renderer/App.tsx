@@ -6,6 +6,7 @@ import { Header } from './components/Header';
 import { ConfirmHost, ToastHost } from './components/Overlays';
 import { SettingsModal } from './components/Settings';
 import { Sidebar } from './components/Sidebar';
+import { BootMascot } from './components/mascot/MascotParts';
 import { TooltipLayer } from './components/ui';
 import { boot, getState, newChat, openPalette, openSettings, updateSettings, useStore } from './store';
 
@@ -40,7 +41,7 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  if (!ready) return <div className="h-full bg-chrome" />;
+  if (!ready) return <BootMascot />;
   return (
     <div className="flex h-full bg-chrome">
       <Sidebar />

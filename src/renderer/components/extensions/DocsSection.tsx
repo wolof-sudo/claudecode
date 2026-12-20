@@ -174,7 +174,7 @@ export function DocsSection({ kind }: { kind: DocKind }) {
       {draft && <Editor draft={draft} setDraft={setDraft} hasProject={!!pid} saving={saving} onSave={save} />}
 
       {!lists && <Spinner />}
-      {lists && docs.length === 0 && !draft && <Empty>{c.empty}</Empty>}
+      {lists && docs.length === 0 && !draft && <Empty mascot="curious">{c.empty}</Empty>}
       {docs.length > 0 && (
         <Card>
           {docs.map((d) => (

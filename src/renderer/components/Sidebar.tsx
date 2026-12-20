@@ -15,7 +15,8 @@ import {
   updateSettings,
   useStore,
 } from '../store';
-import { ContextMenu, IconButton, Kbd, Logo, Menu, MenuItem, MenuSeparator, StatusDot, cx } from './ui';
+import { SidebarMascot } from './mascot/MascotParts';
+import { ContextMenu, IconButton, Kbd, Menu, MenuItem, MenuSeparator, StatusDot, cx } from './ui';
 
 async function confirmDelete(c: Conversation) {
   const ok = await askConfirm({
@@ -298,7 +299,7 @@ export function Sidebar() {
       ) : (
         <div className="fade-in flex h-full min-w-[232px] flex-col">
           <div className="flex h-11 shrink-0 items-center gap-2 pr-1.5" style={{ paddingLeft: mac ? 78 : 14 }}>
-            <Logo size={18} />
+            <SidebarMascot />
             <span className="font-display text-[15px] font-semibold tracking-[-0.015em] text-fg">Atelier</span>
             <div className="flex-1" />
             <IconButton label="Hide sidebar (Ctrl+B)" size="sm" onClick={() => updateSettings({ sidebarCollapsed: true })}>
