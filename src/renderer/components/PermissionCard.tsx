@@ -1,6 +1,6 @@
-import { ShieldQuestion } from 'lucide-react';
-import { useEffect } from 'react';
-import type { PermissionRequest } from '../../shared/types';
+import { ClipboardList, MessageCircleQuestion, ShieldQuestion } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { PermissionRequest, Question } from '../../shared/types';
 import { answerPermission } from '../store';
 import { DiffView } from './Activity';
 import { Markdown } from './Markdown';
@@ -81,21 +81,43 @@ function Body({ r }: { r: PermissionRequest }) {
   );
 }
 
-export function PermissionCard({ r, active }: { r: PermissionRequest; active: boolean }) {
+/** Enter/Esc only act when the focus is not on another control (audit S7). */
+function useCardKeys(active: boolean, onEnter: (() => void) | null, onEsc: () => void) {
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'TEXTAREA' || tag === 'INPUT') return;
-      if (e.key === 'Enter') void answerPermission(r.requestId, 'allow');
-      else if (e.key === 'Escape') void answerPermission(r.requestId, 'deny');
+      const el = e.target as HTMLElement | null;
+      const tag = el?.tagName;
+      if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT') return;
+      if (e.key === 'Enter') {
+        // a focused button handles Enter itself; never approve through an unrelated focused control
+        if (el && el !== document.body && !el.closest('[data-permission-card]')) return;
+        if (tag === 'BUTTON') return;
+        if (onEnter) {
+          e.preventDefault();
+          onEnter();
+        }
+      } else if (e.key === 'Escape') onEsc();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [active, r.requestId]);
+  }, [active, onEnter, onEsc]);
+}
 
+export function PermissionCard({ r, active }: { r: PermissionRequest; active: boolean }) {
+  if (r.kind === 'question' && r.questions) return <QuestionCard r={r} questions={r.questions} active={active} />;
+  if (r.kind === 'plan') return <PlanCard r={r} active={active} />;
+  return <ToolCard r={r} active={active} />;
+}
+
+function ToolCard({ r, active }: { r: PermissionRequest; active: boolean }) {
+  useCardKeys(
+    active,
+    () => void answerPermission(r.requestId, 'allow'),
+    () => void answerPermission(r.requestId, 'deny'),
+  );
   return (
-    <div className="fade-in my-3 rounded-2xl border border-line-strong bg-raised p-4 shadow-[0_2px_12px_rgba(0,0,0,0.05)]" role="alertdialog" aria-label={title(r)}>
+    <div data-permission-card className="fade-in my-3 rounded-2xl border border-line-strong bg-raised p-4 shadow-[0_2px_12px_rgba(0,0,0,0.05)]" role="alertdialog" aria-label={title(r)}>
       <div className="mb-3 flex items-center gap-2">
         <ShieldQuestion size={17} className="text-accent" />
         <h3 className="text-[14.5px] font-semibold">{title(r)}</h3>
@@ -109,12 +131,145 @@ export function PermissionCard({ r, active }: { r: PermissionRequest; active: bo
           Deny {active && <Kbd>Esc</Kbd>}
         </Button>
         {r.canRemember && (
-          <Button onClick={() => answerPermission(r.requestId, 'allowSession')} title="Don't ask again for similar actions in this session">
+          <Button onClick={() => answerPermission(r.requestId, 'allowSession')} title="Don't ask again for similar actions in this chat">
             Always allow in this chat
           </Button>
         )}
         <Button variant="primary" onClick={() => answerPermission(r.requestId, 'allow')}>
           Allow once {active && <Kbd>Enter</Kbd>}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function PlanCard({ r, active }: { r: PermissionRequest; active: boolean }) {
+  const [feedback, setFeedback] = useState('');
+  const [revising, setRevising] = useState(false);
+  const plan = typeof r.input.plan === 'string' ? r.input.plan : '';
+  useCardKeys(active, null, () => void answerPermission(r.requestId, 'deny'));
+  return (
+    <div data-permission-card className="fade-in my-3 rounded-2xl border border-line-strong bg-raised p-4 shadow-[0_2px_12px_rgba(0,0,0,0.05)]" role="alertdialog" aria-label="Review the plan">
+      <div className="mb-3 flex items-center gap-2">
+        <ClipboardList size={17} className="text-accent" />
+        <h3 className="text-[14.5px] font-semibold">Claude has a plan. Start working on it?</h3>
+      </div>
+      {plan ? (
+        <div className="scroll-thin max-h-80 overflow-auto rounded-lg border border-line px-4 py-3">
+          <Markdown text={plan} />
+        </div>
+      ) : (
+        <p className="text-[13.5px] text-muted">The plan is in Claude’s message above.</p>
+      )}
+      {revising && (
+        <textarea
+          autoFocus
+          value={feedback}
+          onChange={(e) => setFeedback(e.target.value)}
+          rows={3}
+          placeholder="What should change in the plan?"
+          aria-label="Plan feedback"
+          className="mt-3 w-full resize-none rounded-lg border border-line-strong bg-panel p-2.5 text-[13.5px] outline-none focus:border-fg/40"
+        />
+      )}
+      <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+        {revising ? (
+          <>
+            <Button variant="ghost" onClick={() => setRevising(false)}>
+              Back
+            </Button>
+            <Button variant="primary" disabled={!feedback.trim()} onClick={() => answerPermission(r.requestId, 'deny', { feedback })}>
+              Send feedback
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variant="ghost" onClick={() => setRevising(true)}>
+              Keep planning
+            </Button>
+            <Button onClick={() => answerPermission(r.requestId, 'allow', { mode: 'default' })} title="Claude starts working and asks before each change">
+              Approve, ask before changes
+            </Button>
+            <Button variant="primary" onClick={() => answerPermission(r.requestId, 'allow', { mode: 'acceptEdits' })} title="Claude starts working; file edits are applied without asking, commands still ask">
+              Approve, auto-accept edits
+            </Button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function QuestionCard({ r, questions, active }: { r: PermissionRequest; questions: Question[]; active: boolean }) {
+  const [sel, setSel] = useState<Record<number, string[]>>({});
+  const [other, setOther] = useState<Record<number, string>>({});
+  useCardKeys(active, null, () => void answerPermission(r.requestId, 'deny'));
+  const answerFor = (i: number) => {
+    const picked = [...(sel[i] ?? [])];
+    if (other[i]?.trim()) picked.push(other[i].trim());
+    return picked.join(', ');
+  };
+  const complete = questions.every((_, i) => answerFor(i));
+  const toggle = (i: number, label: string, multi: boolean) =>
+    setSel((s) => {
+      const cur = s[i] ?? [];
+      return { ...s, [i]: multi ? (cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label]) : [label] };
+    });
+  return (
+    <div data-permission-card className="fade-in my-3 rounded-2xl border border-line-strong bg-raised p-4 shadow-[0_2px_12px_rgba(0,0,0,0.05)]" role="dialog" aria-label="Claude has a question">
+      <div className="mb-3 flex items-center gap-2">
+        <MessageCircleQuestion size={17} className="text-accent" />
+        <h3 className="text-[14.5px] font-semibold">{questions.length === 1 ? 'Claude has a question' : `Claude has ${questions.length} questions`}</h3>
+      </div>
+      <div className="space-y-4">
+        {questions.map((q, i) => (
+          <fieldset key={i}>
+            <legend className="mb-2 text-[14px]">
+              {q.header && <span className="mr-2 rounded bg-accent-soft px-1.5 py-0.5 text-[11.5px] font-medium text-accent">{q.header}</span>}
+              {q.question}
+            </legend>
+            <div className="grid gap-1.5">
+              {q.options.map((o) => {
+                const on = (sel[i] ?? []).includes(o.label);
+                return (
+                  <button
+                    key={o.label}
+                    type="button"
+                    role={q.multiSelect ? 'checkbox' : 'radio'}
+                    aria-checked={on}
+                    onClick={() => toggle(i, o.label, q.multiSelect)}
+                    className={
+                      'rounded-lg border px-3 py-2 text-left transition-colors ' +
+                      (on ? 'border-accent bg-accent-soft' : 'border-line hover:bg-hover')
+                    }
+                  >
+                    <span className="block text-[13.5px] font-medium">{o.label}</span>
+                    {o.description && <span className="block text-[12.5px] text-muted">{o.description}</span>}
+                    {on && o.preview && <pre className="scroll-thin mt-2 max-h-48 overflow-auto rounded bg-code p-2 font-mono text-[12px]">{o.preview}</pre>}
+                  </button>
+                );
+              })}
+              <input
+                value={other[i] ?? ''}
+                onChange={(e) => setOther((s) => ({ ...s, [i]: e.target.value }))}
+                placeholder="Other…"
+                aria-label={`Other answer for: ${q.question}`}
+                className="h-9 rounded-lg border border-line bg-panel px-3 text-[13.5px] outline-none focus:border-fg/40"
+              />
+            </div>
+          </fieldset>
+        ))}
+      </div>
+      <div className="mt-4 flex items-center justify-end gap-2">
+        <Button variant="ghost" onClick={() => answerPermission(r.requestId, 'deny')}>
+          Skip {active && <Kbd>Esc</Kbd>}
+        </Button>
+        <Button
+          variant="primary"
+          disabled={!complete}
+          onClick={() => answerPermission(r.requestId, 'allow', { answers: Object.fromEntries(questions.map((q, i) => [q.question, answerFor(i)])) })}
+        >
+          Answer
         </Button>
       </div>
     </div>
