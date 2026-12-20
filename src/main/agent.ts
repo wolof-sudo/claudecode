@@ -2,6 +2,14 @@
 // Claude Agent SDK's query(). Sessions are resumed with the SDK's own session
 // ids, permissions go through the SDK's canUseTool callback, and file changes
 // are captured with the SDK's PreToolUse/PostToolUse hooks.
+//
+// Claude Code features exposed here (all through the SDK, nothing simulated):
+//   - project trust gate for hooks / MCP servers / plugins / permission rules
+//   - AskUserQuestion and plan approval (ExitPlanMode) through canUseTool
+//   - slash commands (sent as the prompt, expanded by Claude Code itself)
+//   - file checkpoints + rewindFiles(), token usage, compaction notices
+//   - hook execution events, MCP/plugin load errors → diagnostics
+//   - inspect(): commands, agents and live MCP status from a real session
 import {
   query,
   type CanUseTool,
@@ -11,10 +19,11 @@ import {
   type PermissionUpdate,
   type Query,
   type SDKMessage,
+  type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import { createTwoFilesPatch } from 'diff';
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type {
@@ -24,28 +33,36 @@ import type {
   ChatMessage,
   Conversation,
   FileChange,
+  InspectResult,
   ModelOption,
+  PermissionAnswer,
   PermissionPolicies,
+  Question,
   SendPayload,
+  TrustReview,
 } from '../shared/types.js';
 import type { Auth } from './auth.js';
 import { claudeExecutablePath } from './claudeBinary.js';
 import type { Store } from './db.js';
-import { projectExecutableConfig } from './projects.js';
+import { Diagnostics } from './diagnostics.js';
+import { fingerprintProject, reviewProject, TrustStore } from './trust.js';
 
 const EDIT_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'];
 const TERMINAL_TOOLS = ['Bash', 'PowerShell', 'BashOutput', 'KillShell', 'KillBash'];
 const NETWORK_TOOLS = ['WebFetch', 'WebSearch'];
+/** Tools that are always shown to the user, whatever the permission policy says. */
+const INTERACTIVE_TOOLS = ['AskUserQuestion', 'ExitPlanMode'];
 const MAX_RESULT = 20_000;
 const MAX_DIFF_SOURCE = 400_000;
 
 const CHAT_SYSTEM_PROMPT = `You are Claude, a helpful, honest assistant made by Anthropic, used here inside a desktop chat app.
 Answer clearly and format with Markdown when it helps. When the user attaches files, their absolute paths are listed in the message: read them with the Read tool (it handles text, images and PDFs). You may search or fetch the web when current information is needed. You are not working in a code project in this conversation, so do not try to modify files.`;
 
-type Decision = 'allow' | 'allowSession' | 'deny';
+type Decision = Omit<PermissionAnswer, 'requestId'>;
 
 interface PendingPermission {
   conversationId: string;
+  kind: 'tool' | 'question' | 'plan';
   resolve: (d: Decision) => void;
 }
 
@@ -63,13 +80,17 @@ export interface AgentPaths {
 /**
  * Asks the user whether a project's executable Claude Code configuration
  * (hooks, MCP servers, plugins …) may be used. Must resolve false when unsure.
+ * Runs in the main process (native dialog) so the renderer cannot answer it.
  */
-export type ConfirmProjectTrust = (projectPath: string, files: string[]) => Promise<boolean>;
+export type ConfirmProjectTrust = (projectPath: string, review: TrustReview) => Promise<boolean>;
 
 export class AgentManager {
   private running = new Map<string, Running>();
   private pending = new Map<string, PendingPermission>();
   private modelCache: { at: number; models: ModelOption[]; account: Record<string, unknown> | null } | null = null;
+  private inspectCache = new Map<string, InspectResult>();
+  readonly trust: TrustStore;
+  readonly diag: Diagnostics;
 
   constructor(
     private store: Store,
@@ -77,28 +98,39 @@ export class AgentManager {
     private emit: (e: AgentEvent) => void,
     private paths: AgentPaths,
     private confirmTrust: ConfirmProjectTrust = async () => false,
-  ) {}
+    deps: { trust?: TrustStore; diag?: Diagnostics } = {},
+  ) {
+    this.trust = deps.trust ?? new TrustStore(store);
+    this.diag = deps.diag ?? new Diagnostics((entry) => this.emit({ kind: 'diagnostic', entry }));
+  }
 
   /**
-   * Trust gate (audit fix, P0). Claude Code runs hooks and starts MCP servers
-   * from a project's .claude/settings*.json and .mcp.json without any prompt.
-   * The CLI asks "Do you trust this folder?" first; the SDK does not, so
-   * Atelier asks itself, and asks again whenever those files change.
-   * Untrusted projects run with user settings only (no project settings,
-   * no project CLAUDE.md).
+   * Trust gate (audit P0, extended). Untrusted projects run with user settings
+   * only: no project hooks, MCP servers, plugins, permission rules, skills,
+   * agents, commands or CLAUDE.md. The user is asked once per configuration;
+   * "Don't trust" is remembered for this app run so every message does not
+   * re-open the dialog (it can be changed in Settings → Projects).
    */
-  private async projectTrusted(projectPath: string): Promise<boolean> {
-    const cfg = projectExecutableConfig(projectPath);
-    if (!cfg.hash) return true;
-    const key = `trust:${projectPath}`;
-    if (this.store.getKv(key) === cfg.hash) return true;
+  private async projectTrusted(projectPath: string, projectId: string | null): Promise<boolean> {
+    const fp = fingerprintProject(projectPath);
+    const st = this.trust.state(projectPath, fp);
+    if (st.status === 'none' || st.status === 'trusted') return true;
+    if (this.trust.wasDeclined(projectPath, fp.hash!)) return false;
     let ok = false;
     try {
-      ok = await this.confirmTrust(projectPath, cfg.files);
+      ok = await this.confirmTrust(projectPath, reviewProject(projectPath, fp));
     } catch {
       ok = false;
     }
-    if (ok) this.store.setKv(key, cfg.hash);
+    if (ok) this.trust.grant(projectPath, fp.hash!);
+    else this.trust.decline(projectPath, fp.hash!);
+    this.diag.add({
+      level: ok ? 'info' : 'warn',
+      source: 'trust',
+      text: ok ? `Trusted the Claude Code configuration of ${projectPath}` : `Running ${projectPath} in restricted mode (configuration not trusted)`,
+    });
+    if (projectId) this.emit({ kind: 'trust-changed', projectId });
+    this.inspectCache.clear();
     return ok;
   }
 
@@ -117,26 +149,9 @@ export class AgentManager {
    */
   async probe(force = false): Promise<{ models: ModelOption[]; account: Record<string, unknown> | null; error?: string }> {
     if (!force && this.modelCache && Date.now() - this.modelCache.at < 10 * 60_000) return this.modelCache;
-    const ac = new AbortController();
-    const idle: AsyncIterable<never> = {
-      [Symbol.asyncIterator]: () => ({
-        next: () => new Promise((res) => ac.signal.addEventListener('abort', () => res({ done: true, value: undefined as never }))),
-      }),
-    };
-    const q = query({
-      prompt: idle,
-      options: {
-        abortController: ac,
-        cwd: os.homedir(),
-        env: await this.auth.childEnv(),
-        pathToClaudeCodeExecutable: claudeExecutablePath(),
-        settingSources: [],
-        persistSession: false,
-      },
-    });
-    const timeout = new Promise<never>((_, rej) => setTimeout(() => rej(new Error('Claude Code did not answer within 45 s')), 45_000));
+    const { q, ac } = this.idleQuery({ cwd: os.homedir(), env: await this.auth.childEnv(), settingSources: [], persistSession: false });
     try {
-      const [models, account] = await Promise.race([Promise.all([q.supportedModels(), q.accountInfo()]), timeout]);
+      const [models, account] = await withTimeout(Promise.all([q.supportedModels(), q.accountInfo()]), 45_000);
       const result = {
         at: Date.now(),
         models: models.map((m) => ({
@@ -161,12 +176,94 @@ export class AgentManager {
     this.modelCache = null;
   }
 
+  invalidateInspect() {
+    this.inspectCache.clear();
+  }
+
+  /** A Claude Code process with no prompt, for control requests only (no model call). */
+  private idleQuery(opts: Partial<Options>) {
+    const ac = new AbortController();
+    const idle: AsyncIterable<never> = {
+      [Symbol.asyncIterator]: () => ({
+        next: () => new Promise((res) => ac.signal.addEventListener('abort', () => res({ done: true, value: undefined as never }))),
+      }),
+    };
+    const q = query({
+      prompt: idle,
+      options: {
+        abortController: ac,
+        pathToClaudeCodeExecutable: claudeExecutablePath(),
+        stderr: () => undefined,
+        ...opts,
+      },
+    });
+    return { q, ac };
+  }
+
+  /**
+   * Starts a real Claude Code session for a project (or for plain chats) without
+   * a prompt and reports what it loaded: slash commands (built-in, custom,
+   * plugin, skills), subagents and the live status of every MCP server.
+   * Project configuration is only loaded when the project is trusted.
+   */
+  async inspect(projectId: string | null, force = false): Promise<InspectResult> {
+    const ck = projectId ?? '';
+    const cached = this.inspectCache.get(ck);
+    if (!force && cached && Date.now() - cached.at < 120_000) return cached;
+    const project = projectId ? this.store.getProject(projectId) : null;
+    if (projectId && (!project || !existsSync(project.path))) throw new Error('Project folder not found');
+    const trusted = project ? this.trust.isTrusted(project.path) : true;
+    const cwd = project?.path ?? path.join(this.paths.scratch, '_inspect');
+    mkdirSync(cwd, { recursive: true });
+    const { q, ac } = this.idleQuery({
+      cwd,
+      env: await this.auth.childEnv(),
+      settingSources: project && trusted ? ['user', 'project', 'local'] : ['user'],
+      persistSession: false,
+    });
+    const result: InspectResult = { projectId, trusted, commands: [], agents: [], mcp: [], plugins: [], outputStyle: 'default', at: Date.now() };
+    try {
+      const init = await withTimeout(q.initializationResult(), 60_000);
+      result.commands = (init.commands ?? []).map((c) => ({ name: c.name, description: c.description ?? '', argumentHint: c.argumentHint ?? '', builtin: !!c.builtin }));
+      result.agents = (init.agents ?? []).map((a) => ({ name: a.name, description: a.description ?? '', model: a.model }));
+      result.outputStyle = init.output_style ?? 'default';
+      // MCP servers connect in the background; give them a moment to settle.
+      const deadline = Date.now() + 20_000;
+      let status = await withTimeout(q.mcpServerStatus(), 20_000);
+      while (status.some((s) => s.status === 'pending') && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 500));
+        status = await withTimeout(q.mcpServerStatus(), 10_000);
+      }
+      result.mcp = status.map((s) => ({
+        name: s.name,
+        status: s.status,
+        error: s.error,
+        scope: s.scope,
+        source: s.source,
+        serverInfo: s.serverInfo,
+        tools: (s.tools ?? []).map((t) => ({ name: t.name, description: t.description })),
+      }));
+      for (const s of result.mcp) {
+        if (s.status === 'failed' || s.status === 'needs-auth') {
+          this.diag.add({ level: s.status === 'failed' ? 'error' : 'warn', source: 'mcp', text: `MCP server "${s.name}": ${s.status}${s.error ? ` — ${s.error}` : ''}` });
+        }
+      }
+    } catch (e) {
+      result.error = friendlyError((e as Error).message);
+      this.diag.add({ level: 'error', source: 'claude', text: `Could not inspect the Claude Code setup: ${result.error}` });
+    } finally {
+      ac.abort();
+    }
+    this.inspectCache.set(ck, result);
+    return result;
+  }
+
   // ----------------------------------------------------------- permissions
-  answerPermission(requestId: string, decision: Decision) {
+  answerPermission(requestId: string, decision: Decision | Decision['decision']) {
     const p = this.pending.get(requestId);
     if (!p) return false;
     this.pending.delete(requestId);
-    p.resolve(decision);
+    p.resolve(typeof decision === 'string' ? { decision } : decision);
     this.emit({ kind: 'permission-resolved', conversationId: p.conversationId, requestId });
     return true;
   }
@@ -175,42 +272,85 @@ export class AgentManager {
     return [...this.pending.entries()].filter(([, p]) => p.conversationId === conversationId).map(([id]) => id);
   }
 
+  private ask(conversationId: string, kind: PendingPermission['kind'], signal: AbortSignal, build: (requestId: string) => AgentEvent): Promise<Decision> {
+    const requestId = randomUUID();
+    return new Promise<Decision>((resolve) => {
+      this.pending.set(requestId, { conversationId, kind, resolve });
+      signal.addEventListener('abort', () => {
+        if (this.pending.delete(requestId)) {
+          this.emit({ kind: 'permission-resolved', conversationId, requestId });
+          resolve({ decision: 'deny' });
+        }
+      });
+      this.emit(build(requestId));
+    });
+  }
+
   private makeCanUseTool(conversationId: string, policies: PermissionPolicies, deniedIds: Set<string>): CanUseTool {
     return async (toolName, input, opts) => {
+      // AskUserQuestion: Claude asks the user multiple-choice questions mid-task.
+      if (toolName === 'AskUserQuestion') {
+        const questions = parseQuestions(input);
+        if (!questions) return { behavior: 'deny', message: 'The question could not be shown.' };
+        const d = await this.ask(conversationId, 'question', opts.signal, (requestId) => ({
+          kind: 'permission',
+          request: { requestId, conversationId, kind: 'question', toolName, input: sanitizeInput(input), canRemember: false, questions },
+        }));
+        if (d.decision === 'deny' || !d.answers) {
+          if (opts.toolUseID) deniedIds.add(opts.toolUseID);
+          return { behavior: 'deny', message: 'The user dismissed the question without answering. Ask in plain text or continue with your best judgement.' };
+        }
+        const answers: Record<string, string> = {};
+        for (const q of questions) {
+          const a = d.answers[q.question];
+          if (typeof a === 'string') answers[q.question] = a.slice(0, 4000);
+        }
+        return { behavior: 'allow', updatedInput: { ...input, answers } };
+      }
+
+      // ExitPlanMode: the user approves (or rejects) the plan. Never auto-approved.
+      if (toolName === 'ExitPlanMode') {
+        const d = await this.ask(conversationId, 'plan', opts.signal, (requestId) => ({
+          kind: 'permission',
+          request: { requestId, conversationId, kind: 'plan', toolName, input: sanitizeInput(input), canRemember: false },
+        }));
+        if (d.decision === 'deny') {
+          if (opts.toolUseID) deniedIds.add(opts.toolUseID);
+          const fb = d.feedback?.trim();
+          return { behavior: 'deny', message: fb ? `The user wants changes to the plan before you start: ${fb.slice(0, 4000)}` : 'The user did not approve the plan. Stay in plan mode and ask what to change.' };
+        }
+        const mode = d.mode === 'acceptEdits' ? 'acceptEdits' : 'default';
+        const s = this.store.getSettings();
+        this.store.saveSettings({ ...s, permissionMode: mode });
+        this.emit({ kind: 'mode-changed', conversationId, mode });
+        return { behavior: 'allow', updatedInput: input, updatedPermissions: [{ type: 'setMode', mode, destination: 'session' }] };
+      }
+
       const policy = policies[categorize(toolName)];
       if (policy === 'allow') return { behavior: 'allow', updatedInput: input };
       if (policy === 'deny') {
         if (opts.toolUseID) deniedIds.add(opts.toolUseID);
         return { behavior: 'deny', message: `The user's permission settings block ${toolName}.` };
       }
-      const requestId = randomUUID();
-      const decision = await new Promise<Decision>((resolve) => {
-        this.pending.set(requestId, { conversationId, resolve });
-        opts.signal.addEventListener('abort', () => {
-          if (this.pending.delete(requestId)) {
-            this.emit({ kind: 'permission-resolved', conversationId, requestId });
-            resolve('deny');
-          }
-        });
-        this.emit({
-          kind: 'permission',
-          request: {
-            requestId,
-            conversationId,
-            toolName,
-            input: sanitizeInput(input),
-            reason: opts.decisionReason,
-            blockedPath: opts.blockedPath,
-            canRemember: !!opts.suggestions?.length,
-          },
-        });
-      });
-      if (decision === 'deny') {
+      const d = await this.ask(conversationId, 'tool', opts.signal, (requestId) => ({
+        kind: 'permission',
+        request: {
+          requestId,
+          conversationId,
+          kind: 'tool',
+          toolName,
+          input: sanitizeInput(input),
+          reason: opts.decisionReason,
+          blockedPath: opts.blockedPath,
+          canRemember: !!opts.suggestions?.length,
+        },
+      }));
+      if (d.decision === 'deny') {
         if (opts.toolUseID) deniedIds.add(opts.toolUseID);
         return { behavior: 'deny', message: 'The user denied this action.' } satisfies PermissionResult;
       }
       const result: PermissionResult = { behavior: 'allow', updatedInput: input };
-      if (decision === 'allowSession' && opts.suggestions?.length) {
+      if (d.decision === 'allowSession' && opts.suggestions?.length) {
         result.updatedPermissions = opts.suggestions.map((s: PermissionUpdate) =>
           'destination' in s ? ({ ...s, destination: 'session' } as PermissionUpdate) : s,
         );
@@ -231,6 +371,10 @@ export class AgentManager {
     } catch {
       return { rules: [], dirs: [] };
     }
+  }
+
+  clearChatGrants(conversationId: string) {
+    this.store.deleteKv(`chatGrants:${conversationId}`);
   }
 
   private rememberChatRules(conversationId: string, suggestions: PermissionUpdate[]) {
@@ -283,6 +427,8 @@ export class AgentManager {
       role: 'user',
       blocks: [{ type: 'text', text: payload.text }],
       attachments: attachments.length ? attachments : undefined,
+      // the uuid Claude Code records for this prompt; file checkpoints are keyed by it
+      sdkUuid: randomUUID(),
       createdAt: Date.now(),
     };
     this.store.saveMessage(userMessage);
@@ -297,7 +443,7 @@ export class AgentManager {
       ? `${payload.text}\n\nAttached files (read them as needed):\n${attachments.map((a) => `- ${a.path}`).join('\n')}`
       : payload.text;
 
-    void this.runTurn(convNow, project?.path ?? null, promptText, payload, { resume, resumeSessionAt, forkSession });
+    void this.runTurn(convNow, project?.path ?? null, promptText, userMessage.sdkUuid!, payload, { resume, resumeSessionAt, forkSession });
     return { userMessage };
   }
 
@@ -315,11 +461,56 @@ export class AgentManager {
     for (const r of this.running.values()) r.abort.abort();
   }
 
+  /** Deletes what Atelier stored for a chat outside the database (attachments, scratch folder, grants). */
+  cleanupConversation(conversationId: string) {
+    this.clearChatGrants(conversationId);
+    for (const dir of [path.join(this.paths.attachments, conversationId), path.join(this.paths.scratch, conversationId)]) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        /* best effort */
+      }
+    }
+  }
+
+  /**
+   * Restores the project files that Claude changed since the given user
+   * message, using Claude Code's own file checkpoints (rewindFiles). With
+   * dryRun it only reports what would change.
+   */
+  async rewindFiles(conversationId: string, messageId: string, dryRun: boolean) {
+    if (this.running.has(conversationId)) throw new Error('Stop Claude before restoring files.');
+    const conv = this.store.getConversation(conversationId);
+    if (!conv?.sessionId) throw new Error('This chat has no Claude Code session yet.');
+    const project = conv.projectId ? this.store.getProject(conv.projectId) : null;
+    if (!project || !existsSync(project.path)) throw new Error('Files can only be restored in project chats.');
+    const msg = this.store.getMessage(messageId);
+    if (!msg || msg.conversationId !== conversationId || msg.role !== 'user' || !msg.sdkUuid) throw new Error('This message has no checkpoint.');
+    const { q, ac } = this.idleQuery({
+      cwd: project.path,
+      env: await this.auth.childEnv(),
+      resume: conv.sessionId,
+      enableFileCheckpointing: true,
+      // no settings: restoring files must not run hooks or start servers
+      settingSources: [],
+    });
+    try {
+      const r = await withTimeout(q.rewindFiles(msg.sdkUuid, { dryRun }), 60_000);
+      if (!dryRun && r.canRewind) {
+        this.diag.add({ level: 'info', source: 'app', conversationId, text: `Restored ${r.filesChanged?.length ?? 0} file(s) to their state before a message` });
+      }
+      return r;
+    } finally {
+      ac.abort();
+    }
+  }
+
   private copyAttachments(conversationId: string, sources: string[]): Attachment[] {
     if (!sources.length) return [];
     const dir = path.join(this.paths.attachments, conversationId);
     mkdirSync(dir, { recursive: true });
     return sources.map((src) => {
+      if (!path.isAbsolute(src)) throw new Error('Attachments must be absolute paths');
       const st = statSync(src);
       if (!st.isFile()) throw new Error(`${src} is not a file`);
       if (st.size > 50 * 1024 * 1024) throw new Error(`${path.basename(src)} is larger than 50 MB`);
@@ -333,6 +524,7 @@ export class AgentManager {
     conv: Conversation,
     projectPath: string | null,
     prompt: string,
+    promptUuid: string,
     payload: SendPayload,
     sess: { resume?: string; resumeSessionAt?: string; forkSession: boolean },
   ) {
@@ -395,7 +587,7 @@ export class AgentManager {
       return {};
     };
 
-    const disallowed = ['AskUserQuestion'];
+    const disallowed: string[] = [];
     const allowed: string[] = [];
     const pol = settings.policies;
     const apply = (p: typeof pol.fileEdits, names: string[]) => {
@@ -408,7 +600,28 @@ export class AgentManager {
     const grants = this.chatGrants(conv.id);
     allowed.push(...grants.rules);
 
-    const trusted = isCoding ? await this.projectTrusted(cwd) : true;
+    const project = conv.projectId ? this.store.getProject(conv.projectId) : null;
+    const trusted = isCoding ? await this.projectTrusted(cwd, project?.id ?? null) : true;
+    if (isCoding && !trusted) {
+      blocks.push({ type: 'notice', kind: 'info', text: 'Restricted mode: this project’s own Claude Code settings, hooks, MCP servers, skills, commands and CLAUDE.md are not loaded until you trust it.' });
+    }
+
+    // The prompt is sent as a streamed user message so it carries our uuid
+    // (file checkpoints are keyed by it). The stream stays open until the
+    // turn's result arrives, then ends so the Claude Code process exits.
+    let endInput: () => void = () => undefined;
+    const inputDone = new Promise<void>((r) => (endInput = r));
+    const userMsg: SDKUserMessage = {
+      type: 'user',
+      message: { role: 'user', content: prompt },
+      parent_tool_use_id: null,
+      uuid: promptUuid as SDKUserMessage['uuid'],
+      origin: { kind: 'human' } as SDKUserMessage['origin'],
+    };
+    async function* promptStream(): AsyncGenerator<SDKUserMessage> {
+      yield userMsg;
+      await inputDone;
+    }
 
     const options: Options = {
       abortController: running.abort,
@@ -417,12 +630,14 @@ export class AgentManager {
       env: await this.auth.childEnv(),
       pathToClaudeCodeExecutable: claudeExecutablePath(),
       includePartialMessages: true,
+      includeHookEvents: true,
       permissionMode: isCoding ? payload.permissionMode : 'default',
       canUseTool: this.makeCanUseTool(conv.id, pol, deniedIds),
-      allowedTools: allowed,
+      allowedTools: allowed.filter((t) => !INTERACTIVE_TOOLS.includes(t)),
       disallowedTools: disallowed,
       settingSources: isCoding && trusted ? ['user', 'project', 'local'] : ['user'],
       systemPrompt: isCoding ? { type: 'preset', preset: 'claude_code' } : CHAT_SYSTEM_PROMPT,
+      enableFileCheckpointing: isCoding,
       hooks: isCoding
         ? {
             PreToolUse: [{ matcher: EDIT_TOOLS.join('|'), hooks: [preHook] }],
@@ -431,9 +646,11 @@ export class AgentManager {
         : undefined,
       stderr: (d) => {
         if (process.env.ATELIER_DEBUG) process.stderr.write(`[claude] ${d}`);
+        const line = d.trim();
+        if (line && /error|fail|warn|denied|not trusted/i.test(line)) this.diag.add({ level: /error|fail/i.test(line) ? 'error' : 'warn', source: 'claude', conversationId: conv.id, text: line.slice(0, 500) });
       },
     };
-    if (!isCoding) options.tools = ['Read', 'Glob', 'Grep', ...(pol.network === 'deny' ? [] : NETWORK_TOOLS)];
+    if (!isCoding) options.tools = ['Read', 'Glob', 'Grep', 'AskUserQuestion', ...(pol.network === 'deny' ? [] : NETWORK_TOOLS)];
     if (payload.model) options.model = payload.model;
     if (payload.effort !== 'default') options.effort = payload.effort;
     if (sess.resume) options.resume = sess.resume;
@@ -442,11 +659,12 @@ export class AgentManager {
 
     let errorText: string | null = null;
     try {
-      const q = query({ prompt, options });
+      const q = query({ prompt: promptStream(), options });
       running.query = q;
       for await (const msg of q as AsyncIterable<SDKMessage>) {
-        this.handleMessage(msg, { conv, assistant, blocks, streamedMessageIds, deniedIds, snapshot, findTool });
+        this.handleMessage(msg, { conv, assistant, blocks, streamedMessageIds, deniedIds, snapshot, findTool, isCoding });
         if (msg.type === 'result') {
+          endInput();
           if (msg.subtype !== 'success') {
             const errs = (msg as { errors?: string[] }).errors;
             errorText = errs?.length ? errs.join('\n') : `Claude stopped: ${msg.subtype.replace(/_/g, ' ')}`;
@@ -458,11 +676,13 @@ export class AgentManager {
     } catch (e) {
       if (!running.stopped) errorText = friendlyError((e as Error).message);
     } finally {
+      endInput();
       if (snapshotTimer) clearTimeout(snapshotTimer);
       this.running.delete(conv.id);
       for (const id of this.pendingFor(conv.id)) this.answerPermission(id, 'deny');
       for (const b of blocks) if (b.type === 'tool' && b.status === 'running') b.status = running.stopped ? 'error' : 'done';
       assistant.error = running.stopped ? 'Stopped' : errorText;
+      if (errorText && !running.stopped) this.diag.add({ level: 'error', source: 'claude', conversationId: conv.id, text: errorText.slice(0, 500) });
       // drop empty trailing text blocks
       assistant.blocks = blocks.filter((b) => !(b.type === 'text' && !b.text.trim()));
       // Audit fix (P2): the chat may have been deleted while the turn ran.
@@ -488,17 +708,54 @@ export class AgentManager {
       deniedIds: Set<string>;
       snapshot: (immediate?: boolean) => void;
       findTool: (id: string) => Extract<Block, { type: 'tool' }> | undefined;
+      isCoding: boolean;
     },
   ) {
     const { blocks, snapshot } = ctx;
+    const notice = (kind: Extract<Block, { type: 'notice' }>['kind'], text: string) => {
+      blocks.push({ type: 'notice', kind, text });
+      snapshot(true);
+    };
     switch (msg.type) {
       case 'system': {
-        if (msg.subtype === 'init') {
-          if (msg.session_id && msg.session_id !== ctx.conv.sessionId) {
-            this.store.updateConversation(ctx.conv.id, { sessionId: msg.session_id });
-            ctx.conv.sessionId = msg.session_id;
+        const m = msg as unknown as Record<string, unknown> & { subtype: string };
+        if (m.subtype === 'init') {
+          const init = msg as Extract<SDKMessage, { subtype: 'init' }>;
+          if (init.session_id && init.session_id !== ctx.conv.sessionId) {
+            this.store.updateConversation(ctx.conv.id, { sessionId: init.session_id });
+            ctx.conv.sessionId = init.session_id;
           }
-          ctx.assistant.meta = { ...(ctx.assistant.meta ?? {}), model: msg.model };
+          ctx.assistant.meta = { ...(ctx.assistant.meta ?? {}), model: init.model, checkpoint: ctx.isCoding };
+          for (const s of init.mcp_servers ?? []) {
+            if (s.status === 'failed' || s.status === 'needs-auth') {
+              this.diag.add({ level: s.status === 'failed' ? 'error' : 'warn', source: 'mcp', conversationId: ctx.conv.id, text: `MCP server "${s.name}" ${s.status}` });
+            }
+          }
+          for (const pe of (init as { plugin_errors?: { plugin: string; type: string; message: string }[] }).plugin_errors ?? []) {
+            this.diag.add({ level: 'error', source: 'plugin', conversationId: ctx.conv.id, text: `Plugin ${pe.plugin}: ${pe.message}`, detail: pe.type });
+          }
+        } else if (m.subtype === 'hook_response') {
+          const outcome = String(m.outcome ?? '');
+          const text = `${String(m.hook_event)} hook "${String(m.hook_name)}" ${outcome}${m.exit_code != null ? ` (exit ${String(m.exit_code)})` : ''}`;
+          this.diag.add({
+            level: outcome === 'success' ? 'info' : 'warn',
+            source: 'hook',
+            conversationId: ctx.conv.id,
+            text,
+            detail: [String(m.stdout ?? ''), String(m.stderr ?? '')].filter((x) => x.trim()).join('\n--- stderr ---\n') || undefined,
+          });
+          if (outcome !== 'success' && outcome !== 'cancelled') notice('hook', text);
+        } else if (m.subtype === 'compact_boundary') {
+          const meta = (m.compact_metadata ?? {}) as { trigger?: string; pre_tokens?: number; post_tokens?: number };
+          notice('compact', `Context compacted${meta.trigger === 'auto' ? ' automatically' : ''}${meta.pre_tokens ? ` (${fmtTokens(meta.pre_tokens)}${meta.post_tokens ? ` → ${fmtTokens(meta.post_tokens)}` : ''} tokens)` : ''}.`);
+        } else if (m.subtype === 'local_command_output' && typeof m.content === 'string' && m.content.trim()) {
+          notice('command', m.content.trim().slice(0, 8000));
+        } else if (m.subtype === 'status' && m.compact_result === 'failed') {
+          notice('error', `Compaction failed${m.compact_error ? `: ${String(m.compact_error)}` : ''}.`);
+        } else if (m.subtype === 'task_started' && m.is_backgrounded) {
+          notice('task', `Background task started: ${String(m.description ?? m.task_id)}`);
+        } else if (m.subtype === 'task_notification' && m.status !== 'completed') {
+          notice('task', `Background task ${String(m.status)}: ${String(m.summary ?? '')}`.trim());
         }
         return;
       }
@@ -550,10 +807,18 @@ export class AgentManager {
         return;
       }
       case 'result': {
+        const usage = ((msg as unknown as { usage?: Record<string, unknown> }).usage ?? {}) as Record<string, unknown>;
+        const modelUsage = (msg as { modelUsage?: Record<string, { contextWindow?: number }> }).modelUsage ?? {};
+        const ctxWindow = Math.max(0, ...Object.values(modelUsage).map((u) => u.contextWindow ?? 0));
         ctx.assistant.meta = {
           ...(ctx.assistant.meta ?? {}),
           costUsd: msg.total_cost_usd,
           durationMs: msg.duration_ms,
+          inputTokens: num(usage.input_tokens),
+          outputTokens: num(usage.output_tokens),
+          cacheReadTokens: num(usage.cache_read_input_tokens),
+          cacheCreationTokens: num(usage.cache_creation_input_tokens),
+          contextWindow: ctxWindow || undefined,
         };
         return;
       }
@@ -570,6 +835,45 @@ export function categorize(toolName: string): keyof PermissionPolicies {
   if (TERMINAL_TOOLS.includes(toolName)) return 'terminal';
   if (NETWORK_TOOLS.includes(toolName)) return 'network';
   return 'other';
+}
+
+/** Validates AskUserQuestion input into the shape the UI renders. */
+export function parseQuestions(input: Record<string, unknown>): Question[] | null {
+  const raw = input.questions;
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 8) return null;
+  const out: Question[] = [];
+  for (const q of raw) {
+    const o = q as Record<string, unknown>;
+    if (typeof o.question !== 'string' || !Array.isArray(o.options)) return null;
+    out.push({
+      question: o.question.slice(0, 2000),
+      header: typeof o.header === 'string' ? o.header.slice(0, 40) : '',
+      multiSelect: o.multiSelect === true,
+      options: o.options.slice(0, 10).map((op) => {
+        const x = op as Record<string, unknown>;
+        return { label: String(x.label ?? '').slice(0, 200), description: String(x.description ?? '').slice(0, 1000), preview: typeof x.preview === 'string' ? x.preview.slice(0, 20_000) : undefined };
+      }),
+    });
+  }
+  return out;
+}
+
+function num(v: unknown) {
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+}
+
+function fmtTokens(n: number) {
+  return n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n);
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`Claude Code did not answer within ${Math.round(ms / 1000)} s`)), ms);
+    p.then(
+      (v) => (clearTimeout(t), resolve(v)),
+      (e) => (clearTimeout(t), reject(e)),
+    );
+  });
 }
 
 function makeTitle(text: string) {
