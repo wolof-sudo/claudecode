@@ -15,8 +15,8 @@
     "build": "npm run typecheck && npm run build:renderer && npm run build:main",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "start": "electron .",
-    "dist:win": "npm run build && node scripts/ensure-win-binary.mjs && electron-builder --win nsis --x64",
-    "dist:dir": "npm run build && electron-builder --dir",
+    "dist:win": "npm run build && node scripts/ensure-win-binary.mjs && electron-builder --win nsis --x64 --publish never",
+    "dist:dir": "npm run build && electron-builder --dir --publish never",
     "test:agent": "node tests/run-agent-e2e.mjs",
     "test:ui": "node tests/ui.e2e.mjs"
   },
