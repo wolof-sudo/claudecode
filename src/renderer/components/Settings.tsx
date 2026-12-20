@@ -1,52 +1,102 @@
-import { ExternalLink, FolderOpen, Loader2, RefreshCw, Trash2, X } from 'lucide-react';
+import {
+  Cpu,
+  ExternalLink,
+  FolderOpen,
+  HardDrive,
+  Info,
+  Keyboard,
+  Palette,
+  RefreshCw,
+  ShieldCheck,
+  SlidersHorizontal,
+  Trash2,
+  UserRound,
+  X,
+  FolderGit2,
+  type LucideIcon,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { AppInfo, Policy, Project } from '../../shared/types';
+import type { AppInfo, Policy, Project, Theme } from '../../shared/types';
 import { api } from '../api';
-import { errMsg, refreshAuth, refreshProjects, setState, toast, updateSettings, useStore } from '../store';
+import { askConfirm, errMsg, refreshAuth, refreshProjects, setState, toast, updateSettings, useStore } from '../store';
 import { useModelControls } from './Header';
-import { Button, Dropdown, Toggle, cx } from './ui';
+import { Button, Dialog, Dropdown, IconButton, Kbd, Segmented, Spinner, StatusDot, Toggle, cx } from './ui';
 
-const SECTIONS = [
-  ['general', 'General'],
-  ['appearance', 'Appearance'],
-  ['account', 'Account'],
-  ['models', 'Models'],
-  ['effort', 'Thinking effort'],
-  ['permissions', 'Permissions'],
-  ['projects', 'Projects'],
-  ['storage', 'Storage'],
-  ['about', 'About'],
-] as const;
+type SectionId = 'general' | 'appearance' | 'shortcuts' | 'account' | 'models' | 'permissions' | 'projects' | 'storage' | 'about';
 
-function Row({ title, desc, children }: { title: string; desc?: React.ReactNode; children: React.ReactNode }) {
+const GROUPS: { label: string; items: [SectionId, string, LucideIcon][] }[] = [
+  {
+    label: 'App',
+    items: [
+      ['general', 'General', SlidersHorizontal],
+      ['appearance', 'Appearance', Palette],
+      ['shortcuts', 'Keyboard shortcuts', Keyboard],
+    ],
+  },
+  {
+    label: 'Claude',
+    items: [
+      ['account', 'Account', UserRound],
+      ['models', 'Models', Cpu],
+      ['permissions', 'Permissions', ShieldCheck],
+    ],
+  },
+  {
+    label: 'Workspace',
+    items: [
+      ['projects', 'Projects', FolderGit2],
+      ['storage', 'Storage', HardDrive],
+      ['about', 'About', Info],
+    ],
+  },
+];
+
+const TITLES: Record<SectionId, [string, string?]> = {
+  general: ['General', 'How messages are sent and how coding chats start.'],
+  appearance: ['Appearance', 'Atelier follows your Windows theme unless you pick one here.'],
+  shortcuts: ['Keyboard shortcuts', 'Everything you can do without the mouse.'],
+  account: ['Account & Authentication', 'Atelier runs the official Claude Code agent that ships with the Claude Agent SDK. It never asks for your password and never reads your tokens.'],
+  models: ['Models', 'This list comes from Claude Code for your account, so it only shows models you can use.'],
+  permissions: [
+    'Permissions',
+    'Rules applied through Claude Code’s own permission system. Reading files inside the open project is always allowed, and Claude Code’s built-in safety checks still apply. Atelier never turns permission checks off.',
+  ],
+  projects: ['Projects', 'Removing a project only removes it from Atelier. Files on disk are not touched.'],
+  storage: ['Storage', 'Everything Atelier keeps lives on this computer.'],
+  about: ['About Atelier'],
+};
+
+/* ------------------------------------------------------------ layout bits */
+function Group({ title, children, className }: { title?: string; children: React.ReactNode; className?: string }) {
   return (
-    <div className="flex items-start justify-between gap-6 border-b border-line py-4 last:border-0">
+    <section className={cx('mt-6 first:mt-0', className)}>
+      {title && <h4 className="mb-2 text-xs font-medium text-muted">{title}</h4>}
+      <div className="rounded-lg shadow-[0_0_0_1px_var(--line-strong)]">{children}</div>
+    </section>
+  );
+}
+
+function Row({ title, desc, children, htmlFor }: { title: string; desc?: React.ReactNode; children?: React.ReactNode; htmlFor?: string }) {
+  return (
+    <div className="flex min-h-14 items-center justify-between gap-6 border-b border-line px-4 py-3 last:border-0">
       <div className="min-w-0">
-        <div className="text-[14px] font-medium">{title}</div>
-        {desc && <div className="mt-0.5 text-[13px] leading-relaxed text-muted">{desc}</div>}
+        <label htmlFor={htmlFor} className="block text-sm font-medium text-fg">
+          {title}
+        </label>
+        {desc && <div className="mt-0.5 text-xs leading-relaxed text-muted">{desc}</div>}
       </div>
-      <div className="shrink-0">{children}</div>
+      {children && <div className="shrink-0">{children}</div>}
     </div>
   );
 }
 
-function Segmented<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
+function Note({ tone = 'muted', children }: { tone?: 'muted' | 'bad'; children: React.ReactNode }) {
   return (
-    <div className="inline-flex rounded-lg border border-line bg-bg p-0.5">
-      {options.map(([v, l]) => (
-        <button
-          key={v}
-          type="button"
-          onClick={() => onChange(v)}
-          className={cx('rounded-md px-3 py-1 text-[13px] transition-colors', value === v ? 'bg-raised text-fg shadow-sm' : 'text-muted hover:text-fg')}
-        >
-          {l}
-        </button>
-      ))}
-    </div>
+    <p className={cx('mt-3 rounded-md px-3 py-2.5 text-xs leading-relaxed', tone === 'bad' ? 'bg-bad-soft text-bad' : 'bg-hover text-muted')}>{children}</p>
   );
 }
 
+/* ---------------------------------------------------------------- account */
 function AccountSection() {
   const auth = useStore((s) => s.auth);
   const account = useStore((s) => s.account);
@@ -67,14 +117,21 @@ function AccountSection() {
   };
 
   const sub = settings.authMode === 'subscription';
+  const facts: [string, React.ReactNode][] = [];
+  if (auth?.loggedIn) {
+    if (account?.email || auth.email) facts.push(['Email', String(account?.email ?? auth.email)]);
+    if (sub && (account?.subscriptionType || auth.subscriptionType))
+      facts.push(['Plan', <span className="capitalize">{String(account?.subscriptionType ?? auth.subscriptionType)}</span>]);
+    if (account?.organization != null) facts.push(['Organization', String(account.organization)]);
+    facts.push(['Method', sub ? 'Claude.ai sign-in, stored by Claude Code' : 'Console API key, encrypted by Windows (DPAPI)']);
+    if (auth.loginExpiresAt) facts.push(['Sign-in ends', new Date(auth.loginExpiresAt).toLocaleString()]);
+    if (auth.cliVersion) facts.push(['Claude Code', auth.cliVersion]);
+  }
+
   return (
     <div>
-      <h3 className="mb-1 text-[16px] font-semibold">Account &amp; Authentication</h3>
-      <p className="mb-4 text-[13px] leading-relaxed text-muted">
-        Atelier runs the official Claude Code agent that ships with the Claude Agent SDK. It never asks for your password and never reads your tokens.
-      </p>
-
       <Segmented
+        label="Sign-in method"
         value={settings.authMode}
         options={[
           ['subscription', 'Claude subscription'],
@@ -83,64 +140,39 @@ function AccountSection() {
         onChange={(v) => updateSettings({ authMode: v })}
       />
 
-      <div className="mt-4 rounded-xl border border-line p-4">
-        <div className="flex items-center gap-2">
-          <span className={cx('h-2.5 w-2.5 rounded-full', checking ? 'bg-faint' : auth?.loggedIn ? 'bg-good' : 'bg-bad')} />
-          <span className="text-[14px] font-medium">
+      <div className="mt-4 rounded-lg shadow-[0_0_0_1px_var(--line-strong)]">
+        <div className="flex items-center gap-2.5 px-4 py-3.5">
+          <StatusDot tone={checking ? 'idle' : auth?.loggedIn ? 'good' : 'bad'} pulse={checking} />
+          <span className="text-sm font-medium">
             {checking ? 'Checking…' : auth?.loggedIn ? (sub ? 'Claude account connected' : 'API key configured') : sub ? 'No Claude account connected' : 'No API key stored'}
           </span>
-          <button type="button" onClick={() => refreshAuth(true)} className="ml-auto rounded-md p-1 text-muted hover:bg-hover hover:text-fg" aria-label="Refresh status">
+          <IconButton label="Check again" size="sm" className="ml-auto" onClick={() => refreshAuth(true)} disabled={checking}>
             <RefreshCw size={14} className={cx(checking && 'animate-spin')} />
-          </button>
+          </IconButton>
         </div>
-        {auth?.loggedIn && (
-          <dl className="mt-3 grid grid-cols-[130px_1fr] gap-y-1 text-[13px]">
-            {(account?.email || auth.email) && (
-              <>
-                <dt className="text-muted">Email</dt>
-                <dd>{String(account?.email ?? auth.email)}</dd>
-              </>
-            )}
-            {sub && (account?.subscriptionType || auth.subscriptionType) && (
-              <>
-                <dt className="text-muted">Plan</dt>
-                <dd className="capitalize">{String(account?.subscriptionType ?? auth.subscriptionType)}</dd>
-              </>
-            )}
-            {account?.organization != null && (
-              <>
-                <dt className="text-muted">Organization</dt>
-                <dd>{String(account.organization)}</dd>
-              </>
-            )}
-            <dt className="text-muted">Method</dt>
-            <dd>{sub ? 'Claude.ai sign-in, stored by Claude Code' : 'Your Console API key, encrypted by the operating system (DPAPI on Windows)'}</dd>
-            {auth.loginExpiresAt && (
-              <>
-                <dt className="text-muted">Sign-in ends</dt>
-                <dd>{new Date(auth.loginExpiresAt).toLocaleString()}</dd>
-              </>
-            )}
-            {auth.cliVersion && (
-              <>
-                <dt className="text-muted">Claude Code</dt>
-                <dd>{auth.cliVersion}</dd>
-              </>
-            )}
+        {facts.length > 0 && (
+          <dl className="grid grid-cols-[120px_1fr] gap-x-4 gap-y-1.5 border-t border-line px-4 py-3.5 text-sm">
+            {facts.map(([k, v]) => (
+              <div key={k} className="contents">
+                <dt className="text-muted">{k}</dt>
+                <dd className="min-w-0 break-words">{v}</dd>
+              </div>
+            ))}
           </dl>
         )}
-        {auth?.error && <p className="mt-2 text-[13px] text-bad">{auth.error}</p>}
+        {auth?.error && <p className="border-t border-line px-4 py-3 text-sm text-bad">{auth.error}</p>}
       </div>
 
       {sub ? (
-        <div className="mt-4 space-y-3">
-          <p className="text-[13px] leading-relaxed text-muted">
-            <b className="text-fg">Connect</b> opens Claude Code's own sign-in in a console window. You sign in on Anthropic's website in your browser; if the browser shows a code, paste it into that window.
-            Usage counts against your Claude plan's limits. This is meant for your own, personal use of the app.
+        <div className="mt-5">
+          <p className="text-sm leading-relaxed text-muted">
+            <span className="font-medium text-fg">Connect</span> opens Claude Code’s own sign-in in a console window. You sign in on Anthropic’s website in your browser; if it shows a
+            code, paste it into that window. Usage counts against your Claude plan’s limits. This is meant for your own, personal use of the app.
           </p>
-          <div className="flex flex-wrap gap-2">
+          <div className="mt-4 flex flex-wrap gap-2">
             <Button
               variant="primary"
+              loading={busy === 'login'}
               disabled={!!busy}
               onClick={() =>
                 run('login', async () => {
@@ -150,117 +182,160 @@ function AccountSection() {
                 })
               }
             >
-              {busy === 'login' && <Loader2 size={14} className="animate-spin" />}
               {busy === 'login' ? 'Waiting for the sign-in window…' : auth?.loggedIn ? 'Re-authenticate' : 'Connect Claude account'}
             </Button>
             {auth?.loggedIn && (
-              <Button variant="danger" disabled={!!busy} onClick={() => run('logout', async () => (await api.auth.logout(), await refreshAuth(true)))}>
+              <Button variant="danger" loading={busy === 'logout'} disabled={!!busy} onClick={() => run('logout', async () => (await api.auth.logout(), await refreshAuth(true)))}>
                 Disconnect
               </Button>
             )}
-            <Button variant="ghost" onClick={() => api.auth.openTerminal()} title="For accepting updated terms or using Claude Code directly">
+            <Button variant="ghost" onClick={() => api.auth.openTerminal()} tip="For accepting updated terms or using Claude Code directly">
               Open Claude Code in a terminal
             </Button>
           </div>
-          <p className="text-[12px] text-faint">Disconnect signs Claude Code out on this computer (the same as running “claude auth logout”).</p>
+          <p className="mt-3 text-xs text-faint">Disconnect signs Claude Code out on this computer, the same as running “claude auth logout”.</p>
         </div>
       ) : (
-        <div className="mt-4 space-y-3">
-          <p className="text-[13px] leading-relaxed text-muted">
-            Uses an API key from the Anthropic Console. Usage is billed to that Console account, not to a Claude subscription. The key is stored encrypted and only passed to the local Claude Code process.
+        <div className="mt-5">
+          <p className="text-sm leading-relaxed text-muted">
+            Uses an API key from the Anthropic Console. Usage is billed to that Console account, not to a Claude subscription. The key is stored encrypted and only passed to the
+            local Claude Code process.
           </p>
-          <div className="flex gap-2">
+          <form
+            className="mt-4 flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (key.trim() && !busy) void run('key', async () => (await api.auth.setApiKey(key), setKey(''), await refreshAuth(true)));
+            }}
+          >
             <input
               type="password"
               value={key}
               onChange={(e) => setKey(e.target.value)}
               placeholder={auth?.hasStoredApiKey ? '•••••••••• (stored)' : 'sk-ant-…'}
+              aria-label="Anthropic API key"
               autoComplete="off"
               spellCheck={false}
-              className="h-9 flex-1 rounded-lg border border-line-strong bg-panel px-3 font-mono text-[13px] outline-none focus-visible:outline-none focus:border-fg/40"
+              className="h-8 min-w-0 flex-1 rounded-md bg-raised px-3 font-mono text-xs shadow-[0_0_0_1px_var(--line-strong)] outline-none transition-shadow focus-visible:outline-none focus:shadow-[0_0_0_1px_var(--accent),0_0_0_4px_var(--accent-soft)]"
             />
-            <Button variant="primary" disabled={!key.trim() || !!busy} onClick={() => run('key', async () => (await api.auth.setApiKey(key), setKey(''), await refreshAuth(true)))}>
+            <Button type="submit" variant="primary" loading={busy === 'key'} disabled={!key.trim() || !!busy}>
               Save
             </Button>
-          </div>
-          {auth?.hasStoredApiKey && (
-            <div>
-              <Button variant="danger" onClick={() => run('clear', async () => (await api.auth.clearApiKey(), await refreshAuth(true)))}>
+          </form>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {auth?.hasStoredApiKey && (
+              <Button variant="danger" size="sm" loading={busy === 'clear'} onClick={() => run('clear', async () => (await api.auth.clearApiKey(), await refreshAuth(true)))}>
                 Remove stored key
               </Button>
-            </div>
-          )}
-          <button type="button" className="inline-flex items-center gap-1 text-[13px] text-accent" onClick={() => api.openExternal('https://platform.claude.com/settings/keys')}>
-            Get a key in the Claude Console <ExternalLink size={12} />
-          </button>
+            )}
+            <button
+              type="button"
+              className="inline-flex h-7 items-center gap-1.5 rounded-sm px-1 text-xs font-medium text-accent-ink hover:underline"
+              onClick={() => api.openExternal('https://platform.claude.com/settings/keys')}
+            >
+              Get a key in the Claude Console <ExternalLink size={12} />
+            </button>
+          </div>
         </div>
       )}
     </div>
   );
 }
 
+/* --------------------------------------------------------------- projects */
 function ProjectsSection() {
   const projects = useStore((s) => s.projects);
   const [sel, setSel] = useState<Project | null>(null);
   const [md, setMd] = useState<string>('');
+  const [saved, setSaved] = useState<string>('');
   const [loaded, setLoaded] = useState(false);
+  const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (!sel) return;
     setLoaded(false);
     void api.projects.getClaudeMd(sel.id).then((v) => {
       setMd(v ?? '');
+      setSaved(v ?? '');
       setLoaded(true);
     });
   }, [sel]);
   return (
     <div>
-      <h3 className="mb-1 text-[16px] font-semibold">Projects</h3>
-      <p className="mb-4 text-[13px] text-muted">Removing a project here only removes it from Atelier. Files on disk are not touched.</p>
-      <div className="space-y-1">
-        {projects.length === 0 && <p className="text-[13px] text-muted">No projects yet.</p>}
-        {projects.map((p) => (
-          <div key={p.id} className={cx('flex items-center gap-2 rounded-lg px-2 py-2', sel?.id === p.id ? 'bg-hover' : 'hover:bg-hover')}>
-            <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setSel(p)}>
-              <div className="truncate text-[13.5px]">{p.name}</div>
-              <div className="truncate font-mono text-[11.5px] text-faint">{p.path}</div>
-            </button>
-            <button type="button" aria-label="Show in Explorer" className="rounded-md p-1.5 text-muted hover:text-fg" onClick={() => api.projects.reveal(p.id)}>
-              <FolderOpen size={15} />
-            </button>
-            <button
-              type="button"
-              aria-label="Remove from Atelier"
-              className="rounded-md p-1.5 text-muted hover:text-bad"
-              onClick={async () => {
-                if (!confirm(`Remove “${p.name}” from Atelier? Its chats stay in your history; files on disk are not touched.`)) return;
-                await api.projects.remove(p.id);
-                if (sel?.id === p.id) setSel(null);
-                await refreshProjects();
-              }}
-            >
-              <Trash2 size={15} />
-            </button>
-          </div>
-        ))}
-      </div>
+      {projects.length === 0 ? (
+        <div className="rounded-lg px-6 py-10 text-center shadow-[0_0_0_1px_var(--line-strong)]">
+          <FolderGit2 size={20} className="mx-auto text-faint" />
+          <p className="mt-2 text-sm text-muted">No projects yet. Open a folder from the sidebar to start coding with Claude.</p>
+        </div>
+      ) : (
+        <div className="rounded-lg shadow-[0_0_0_1px_var(--line-strong)]">
+          {projects.map((p) => (
+            <div key={p.id} className={cx('group flex items-center gap-2 border-b border-line px-2 py-1.5 last:border-0', sel?.id === p.id && 'bg-selected')}>
+              <button type="button" className="min-w-0 flex-1 rounded-md px-2 py-1 text-left" onClick={() => setSel(p)} aria-pressed={sel?.id === p.id}>
+                <div className="truncate text-sm font-medium">{p.name}</div>
+                <div className="truncate font-mono text-2xs text-faint">{p.path}</div>
+              </button>
+              <IconButton label="Show in Explorer" size="sm" onClick={() => api.projects.reveal(p.id)}>
+                <FolderOpen size={14} />
+              </IconButton>
+              <IconButton
+                label="Remove from Atelier"
+                size="sm"
+                className="hover:text-bad"
+                onClick={async () => {
+                  const ok = await askConfirm({
+                    title: `Remove ${p.name} from Atelier?`,
+                    body: 'Its chats stay in your history. Files on disk are not touched.',
+                    confirmLabel: 'Remove project',
+                    danger: true,
+                  });
+                  if (!ok) return;
+                  await api.projects.remove(p.id);
+                  if (sel?.id === p.id) setSel(null);
+                  await refreshProjects();
+                }}
+              >
+                <Trash2 size={14} />
+              </IconButton>
+            </div>
+          ))}
+        </div>
+      )}
+      {projects.length > 0 && !sel && <p className="mt-3 text-xs text-faint">Select a project to edit its CLAUDE.md.</p>}
       {sel && (
-        <div className="mt-5">
-          <div className="mb-1 text-[14px] font-medium">CLAUDE.md for {sel.name}</div>
-          <p className="mb-2 text-[13px] text-muted">Project instructions Claude Code reads at the start of every coding chat in this folder.</p>
+        <div className="enter mt-6">
+          <div className="flex items-baseline justify-between gap-3">
+            <h4 className="text-sm font-medium">CLAUDE.md for {sel.name}</h4>
+            {loaded && md !== saved && <span className="text-xs text-warn">Unsaved changes</span>}
+          </div>
+          <p className="mb-2 mt-0.5 text-xs text-muted">Project instructions Claude Code reads at the start of every coding chat in this folder.</p>
           <textarea
             value={md}
             disabled={!loaded}
+            aria-label={`CLAUDE.md for ${sel.name}`}
             onChange={(e) => setMd(e.target.value)}
-            rows={10}
-            placeholder="# Project notes&#10;- How to build and test&#10;- Code style rules"
-            className="scroll-thin w-full rounded-lg border border-line-strong bg-panel p-3 font-mono text-[12.5px] outline-none focus:border-fg/40"
+            rows={11}
+            placeholder={'# Project notes\n- How to build and test\n- Code style rules'}
+            className="scroll-thin w-full rounded-md bg-code p-3 font-mono text-xs leading-[1.6] shadow-[0_0_0_1px_var(--line-strong)] outline-none transition-shadow focus-visible:outline-none focus:shadow-[0_0_0_1px_var(--accent),0_0_0_4px_var(--accent-soft)] disabled:opacity-60"
           />
-          <div className="mt-2 flex justify-end">
+          <div className="mt-2 flex justify-end gap-2">
+            <Button variant="ghost" disabled={md === saved} onClick={() => setMd(saved)}>
+              Revert
+            </Button>
             <Button
               variant="primary"
+              loading={saving}
+              disabled={!loaded || md === saved}
               onClick={async () => {
-                await api.projects.setClaudeMd(sel.id, md);
-                toast('CLAUDE.md saved');
+                setSaving(true);
+                try {
+                  await api.projects.setClaudeMd(sel.id, md);
+                  setSaved(md);
+                  toast('CLAUDE.md saved');
+                } catch (e) {
+                  toast(errMsg(e));
+                } finally {
+                  setSaving(false);
+                }
               }}
             >
               Save CLAUDE.md
@@ -272,6 +347,55 @@ function ProjectsSection() {
   );
 }
 
+/* ------------------------------------------------------------- appearance */
+function ThemeTile({ value, current, label, onPick }: { value: Theme; current: Theme; label: string; onPick: (t: Theme) => void }) {
+  const swatch = (dark: boolean) => (
+    <span className={cx('flex h-full w-full overflow-hidden', dark ? 'bg-[#1a1c1d]' : 'bg-[#f8f9f8]')}>
+      <span className={cx('h-full w-[30%]', dark ? 'bg-[#141617]' : 'bg-[#edf0ef]')} />
+      <span className="flex flex-1 flex-col justify-end gap-1 p-2">
+        <span className={cx('ml-auto h-1.5 w-[45%] rounded-full', dark ? 'bg-white/15' : 'bg-black/10')} />
+        <span className={cx('h-1.5 w-[80%] rounded-full', dark ? 'bg-white/10' : 'bg-black/[.07]')} />
+        <span className={cx('mt-1 h-3 rounded-[3px]', dark ? 'bg-[#222526] shadow-[0_0_0_1px_rgba(255,255,255,0.1)]' : 'bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.1)]')} />
+      </span>
+    </span>
+  );
+  const selected = value === current;
+  return (
+    <button type="button" role="radio" aria-checked={selected} onClick={() => onPick(value)} className="group flex flex-col items-start gap-2 text-left">
+      <span
+        className={cx(
+          'block h-[84px] w-full overflow-hidden rounded-md transition-shadow duration-150',
+          selected ? 'shadow-[0_0_0_2px_var(--accent)]' : 'shadow-[0_0_0_1px_var(--line-strong)] group-hover:shadow-[0_0_0_1px_color-mix(in_srgb,var(--fg)_30%,transparent)]',
+        )}
+      >
+        {value === 'system' ? (
+          <span className="relative block h-full w-full">
+            <span className="absolute inset-0">{swatch(false)}</span>
+            <span className="absolute inset-0 [clip-path:polygon(100%_0,100%_100%,0_100%)]">{swatch(true)}</span>
+          </span>
+        ) : (
+          swatch(value === 'dark')
+        )}
+      </span>
+      <span className={cx('text-sm', selected ? 'font-medium text-fg' : 'text-muted')}>{label}</span>
+    </button>
+  );
+}
+
+/* --------------------------------------------------------------- shortcuts */
+const SHORTCUTS: [string, string[][]][] = [
+  ['New chat', [['Ctrl', 'N']]],
+  ['Search chats, projects and commands', [['Ctrl', 'K'], ['Ctrl', 'Shift', 'P']]],
+  ['Show or hide the sidebar', [['Ctrl', 'B']]],
+  ['Open settings', [['Ctrl', ',']]],
+  ['Stop Claude', [['Esc']]],
+  ['Allow a permission request', [['Enter']]],
+  ['Deny a permission request', [['Esc']]],
+  ['Send an edited message', [['Ctrl', 'Enter']]],
+  ['Chat and project actions', [['Right-click']]],
+];
+
+/* ------------------------------------------------------------------ modal */
 const POLICY_OPTS: [Policy, string][] = [
   ['allow', 'Allow'],
   ['ask', 'Ask'],
@@ -280,59 +404,73 @@ const POLICY_OPTS: [Policy, string][] = [
 
 export function SettingsModal() {
   const open = useStore((s) => s.settingsOpen);
-  const section = useStore((s) => s.settingsSection);
+  const sectionRaw = useStore((s) => s.settingsSection);
   const settings = useStore((s) => s.settings);
   const models = useStore((s) => s.models);
   const modelsError = useStore((s) => s.modelsError);
   const auth = useStore((s) => s.auth);
+  const authChecking = useStore((s) => s.authChecking);
   const { modelOptions, effortOptions, effortSupported } = useModelControls();
   const [info, setInfo] = useState<AppInfo | null>(null);
+  const section = (sectionRaw === 'effort' ? 'models' : sectionRaw) as SectionId;
 
   useEffect(() => {
     if (open && !info) void api.appInfo().then(setInfo);
   }, [open, info]);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setState({ settingsOpen: false });
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
 
-  if (!open || !settings) return null;
+  if (!settings) return null;
   const pol = settings.policies;
   const setPol = (k: keyof typeof pol, v: Policy) => updateSettings({ policies: { ...pol, [k]: v } });
+  const close = () => setState({ settingsOpen: false });
+  const [title, desc] = TITLES[section] ?? TITLES.general;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-6 backdrop-blur-[2px]" onMouseDown={(e) => e.target === e.currentTarget && setState({ settingsOpen: false })}>
-      <div role="dialog" aria-label="Settings" className="fade-in flex h-[min(640px,90vh)] w-[min(880px,95vw)] overflow-hidden rounded-2xl border border-line bg-panel shadow-[0_20px_60px_rgba(0,0,0,0.25)]">
-        <nav className="w-[200px] shrink-0 border-r border-line bg-sidebar p-3">
-          <div className="mb-3 px-2 text-[15px] font-semibold">Settings</div>
-          {SECTIONS.map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setState({ settingsSection: id })}
-              className={cx('block w-full rounded-lg px-2.5 py-1.5 text-left text-[13.5px]', section === id ? 'bg-hover text-fg' : 'text-muted hover:bg-hover hover:text-fg')}
-            >
-              {label}
-            </button>
+    <Dialog open={open} onClose={close} label="Settings" initialFocus="nav [aria-current=page]" className="flex h-[min(680px,90vh)] w-[min(920px,94vw)] overflow-hidden rounded-xl">
+      <nav aria-label="Settings sections" className="flex w-[212px] shrink-0 flex-col border-r border-line bg-chrome px-2 pb-3 pt-4 max-[820px]:w-[176px]">
+        <div className="mb-2 px-2.5 font-display text-base font-semibold tracking-[-0.01em]">Settings</div>
+        <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+          {GROUPS.map((g) => (
+            <div key={g.label} className="mt-4 first:mt-1">
+              <div className="mb-1 px-2.5 text-2xs font-medium text-faint">{g.label}</div>
+              {g.items.map(([id, label, Icon]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setState({ settingsSection: id })}
+                  aria-current={section === id ? 'page' : undefined}
+                  className={cx(
+                    'flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm transition-colors duration-100',
+                    section === id ? 'bg-selected font-medium text-fg' : 'text-muted hover:bg-hover hover:text-fg',
+                  )}
+                >
+                  <Icon size={15} className={cx('shrink-0', section === id ? 'text-accent' : '')} />
+                  <span className="truncate">{label}</span>
+                </button>
+              ))}
+            </div>
           ))}
-        </nav>
-        <div className="relative min-w-0 flex-1">
-          <button type="button" aria-label="Close settings" onClick={() => setState({ settingsOpen: false })} className="absolute right-3 top-3 z-10 rounded-lg p-1.5 text-muted hover:bg-hover hover:text-fg">
-            <X size={18} />
-          </button>
-          <div className="scroll-thin h-full overflow-y-auto px-8 py-6">
+        </div>
+      </nav>
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        <IconButton label="Close settings" className="absolute right-3 top-3 z-10" onClick={close} tip="Close (Esc)">
+          <X size={16} />
+        </IconButton>
+        <div key={section} className="scroll-thin fade-in min-h-0 flex-1 overflow-y-auto px-8 pb-10 pt-7 max-[820px]:px-6">
+          <header className="mb-6 max-w-[600px] pr-10">
+            <h3 className="font-display text-xl font-semibold tracking-[-0.015em]">{title}</h3>
+            {desc && <p className="mt-1.5 text-sm leading-relaxed text-muted">{desc}</p>}
+          </header>
+          <div className="max-w-[640px]">
             {section === 'general' && (
-              <div>
-                <h3 className="mb-2 text-[16px] font-semibold">General</h3>
-                <Row title="Send with Enter" desc="When off, use Ctrl+Enter to send and Enter for a new line.">
+              <Group>
+                <Row title="Send with Enter" desc="When off, Ctrl+Enter sends and Enter starts a new line.">
                   <Toggle label="Send with Enter" checked={settings.sendWithEnter} onChange={(v) => updateSettings({ sendWithEnter: v })} />
                 </Row>
-                <Row title="Default mode for coding chats" desc="You can also switch this in the message box.">
+                <Row title="Default mode for coding chats" desc="You can also switch this in the message box of a project chat.">
                   <Dropdown
                     label="Permission mode"
                     align="right"
+                    variant="field"
                     value={settings.permissionMode}
                     options={[
                       { value: 'default', label: 'Ask before changes' },
@@ -342,125 +480,155 @@ export function SettingsModal() {
                     onChange={(v) => updateSettings({ permissionMode: v })}
                   />
                 </Row>
-                <Row title="Keyboard shortcuts" desc="Ctrl+N new chat · Ctrl+K search · Ctrl+, settings · Ctrl+B sidebar · Esc stop / deny · Enter allow" >
-                  <span />
-                </Row>
-              </div>
+              </Group>
             )}
+
             {section === 'appearance' && (
-              <div>
-                <h3 className="mb-2 text-[16px] font-semibold">Appearance</h3>
-                <Row title="Theme">
-                  <Segmented
-                    value={settings.theme}
-                    options={[
-                      ['system', 'System'],
-                      ['light', 'Light'],
-                      ['dark', 'Dark'],
-                    ]}
-                    onChange={(v) => updateSettings({ theme: v })}
-                  />
-                </Row>
-              </div>
-            )}
-            {section === 'account' && <AccountSection />}
-            {section === 'models' && (
-              <div>
-                <h3 className="mb-1 text-[16px] font-semibold">Models</h3>
-                <p className="mb-3 text-[13px] text-muted">This list comes from Claude Code for your account, so it only shows models you can actually use.</p>
-                {!auth?.loggedIn && <p className="text-[13px] text-bad">Connect an account to load the models.</p>}
-                {modelsError && <p className="mb-2 text-[13px] text-bad">{modelsError}</p>}
-                <Row title="Model for new messages">
-                  <Dropdown label="Model" align="right" value={settings.model ?? ''} options={modelOptions} onChange={(v) => updateSettings({ model: v || null })} />
-                </Row>
-                <div className="mt-2 space-y-2">
-                  {models.map((m) => (
-                    <div key={m.value} className="rounded-lg border border-line px-3 py-2">
-                      <div className="text-[13.5px] font-medium">
-                        {m.displayName} <span className="font-mono text-[11.5px] text-faint">{m.value}</span>
-                      </div>
-                      <div className="text-[12.5px] text-muted">{m.description}</div>
-                    </div>
-                  ))}
+              <>
+                <h4 className="mb-3 text-xs font-medium text-muted">Theme</h4>
+                <div role="radiogroup" aria-label="Theme" className="grid max-w-[520px] grid-cols-3 gap-4">
+                  <ThemeTile value="system" current={settings.theme} label="System" onPick={(t) => updateSettings({ theme: t })} />
+                  <ThemeTile value="light" current={settings.theme} label="Light" onPick={(t) => updateSettings({ theme: t })} />
+                  <ThemeTile value="dark" current={settings.theme} label="Dark" onPick={(t) => updateSettings({ theme: t })} />
                 </div>
-                <Button className="mt-3" variant="ghost" onClick={() => refreshAuth(true)}>
-                  <RefreshCw size={14} /> Reload list
-                </Button>
-              </div>
+                <Note>Animations follow the Windows setting “Animation effects”. When it is off, Atelier swaps motion for short fades.</Note>
+              </>
             )}
-            {section === 'effort' && (
-              <div>
-                <h3 className="mb-1 text-[16px] font-semibold">Thinking effort</h3>
-                <p className="mb-3 text-[13px] text-muted">Higher effort lets Claude think longer before answering. It is slower and uses more of your limits. Only levels your selected model supports are offered.</p>
-                {effortSupported ? (
-                  <Row title="Effort for new messages">
-                    <Dropdown label="Effort" align="right" value={settings.effort} options={effortOptions} onChange={(v) => updateSettings({ effort: v })} />
+
+            {section === 'shortcuts' && (
+              <Group>
+                {SHORTCUTS.map(([label, combos]) => (
+                  <div key={label} className="flex min-h-11 items-center justify-between gap-4 border-b border-line px-4 py-2 last:border-0">
+                    <span className="text-sm">{label}</span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      {combos.map((keys, i) => (
+                        <span key={i} className="flex items-center gap-1">
+                          {i > 0 && <span className="mr-1 text-xs text-faint">or</span>}
+                          {keys.map((k) => (
+                            <Kbd key={k} className="h-[22px] min-w-[22px] px-1.5 text-xs">
+                              {k}
+                            </Kbd>
+                          ))}
+                        </span>
+                      ))}
+                    </span>
+                  </div>
+                ))}
+                <div className="border-t border-line px-4 py-3 text-xs text-muted">
+                  {settings.sendWithEnter ? 'Enter sends a message, Shift+Enter starts a new line.' : 'Ctrl+Enter sends a message, Enter starts a new line.'}
+                </div>
+              </Group>
+            )}
+
+            {section === 'account' && <AccountSection />}
+
+            {section === 'models' && (
+              <>
+                {!auth?.loggedIn && <Note tone="bad">Connect an account to load the models.</Note>}
+                {modelsError && <Note tone="bad">{modelsError}</Note>}
+                <Group className={cx(!auth?.loggedIn || modelsError ? 'mt-4' : '')}>
+                  <Row title="Model for new messages" desc="You can also switch it in the message box.">
+                    <Dropdown label="Model" align="right" variant="field" value={settings.model ?? ''} options={modelOptions} onChange={(v) => updateSettings({ model: v || null })} />
                   </Row>
-                ) : (
-                  <p className="text-[13px] text-muted">The selected model does not report adjustable effort levels.</p>
+                  <Row
+                    title="Thinking effort"
+                    desc={
+                      effortSupported
+                        ? 'Higher effort lets Claude think longer before answering. It is slower and uses more of your limits.'
+                        : 'The selected model does not report adjustable effort levels.'
+                    }
+                  >
+                    {effortSupported && <Dropdown label="Effort" align="right" variant="field" value={settings.effort} options={effortOptions} onChange={(v) => updateSettings({ effort: v })} />}
+                  </Row>
+                </Group>
+                {models.length > 0 && (
+                  <Group title="Available to your account">
+                    {models.map((m) => (
+                      <div key={m.value} className="flex items-start gap-3 border-b border-line px-4 py-3 last:border-0">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline gap-2">
+                            <span className="text-sm font-medium">{m.displayName}</span>
+                            <span className="truncate font-mono text-2xs text-faint">{m.value}</span>
+                          </div>
+                          <div className="mt-0.5 text-xs text-muted">{m.description}</div>
+                        </div>
+                        {(settings.model ?? 'default') === m.value && <span className="shrink-0 rounded-xs bg-accent-soft px-1.5 py-0.5 text-2xs font-medium text-accent-ink">In use</span>}
+                      </div>
+                    ))}
+                  </Group>
                 )}
-              </div>
+                <Button className="mt-3" variant="ghost" size="sm" onClick={() => refreshAuth(true)} disabled={authChecking}>
+                  {authChecking ? <Spinner size={13} /> : <RefreshCw size={13} />} Reload list
+                </Button>
+              </>
             )}
+
             {section === 'permissions' && (
-              <div>
-                <h3 className="mb-1 text-[16px] font-semibold">Permissions</h3>
-                <p className="mb-3 text-[13px] leading-relaxed text-muted">
-                  These rules are applied through Claude Code's own permission system. Reading files inside the open project is always allowed. Claude Code's built-in safety checks and your own
-                  settings files still apply on top. Atelier never turns permission checks off.
-                </p>
-                <Row title="Editing files" desc="Creating, changing and overwriting files">
-                  <Segmented value={pol.fileEdits} options={POLICY_OPTS} onChange={(v) => setPol('fileEdits', v)} />
-                </Row>
-                <Row title="Terminal commands" desc="Builds, tests, installs, git — and also deleting or moving files via the shell">
-                  <Segmented value={pol.terminal} options={POLICY_OPTS} onChange={(v) => setPol('terminal', v)} />
-                </Row>
-                <Row title="Web access" desc="Fetching pages and searching the web">
-                  <Segmented value={pol.network} options={POLICY_OPTS} onChange={(v) => setPol('network', v)} />
-                </Row>
-                <Row title="Everything else" desc="Reading outside the project, MCP tools, approving plans">
-                  <Segmented value={pol.other} options={POLICY_OPTS} onChange={(v) => setPol('other', v)} />
-                </Row>
+              <>
+                <Group>
+                  <Row title="Editing files" desc="Creating, changing and overwriting files">
+                    <Segmented size="sm" label="Editing files" value={pol.fileEdits} options={POLICY_OPTS} onChange={(v) => setPol('fileEdits', v)} />
+                  </Row>
+                  <Row title="Terminal commands" desc="Builds, tests, installs, git, and also deleting or moving files through the shell">
+                    <Segmented size="sm" label="Terminal commands" value={pol.terminal} options={POLICY_OPTS} onChange={(v) => setPol('terminal', v)} />
+                  </Row>
+                  <Row title="Web access" desc="Fetching pages and searching the web">
+                    <Segmented size="sm" label="Web access" value={pol.network} options={POLICY_OPTS} onChange={(v) => setPol('network', v)} />
+                  </Row>
+                  <Row title="Everything else" desc="Reading outside the project, MCP tools, approving plans">
+                    <Segmented size="sm" label="Everything else" value={pol.other} options={POLICY_OPTS} onChange={(v) => setPol('other', v)} />
+                  </Row>
+                </Group>
                 {pol.terminal === 'allow' && (
-                  <p className="mt-2 rounded-lg border border-[color-mix(in_srgb,var(--bad)_30%,transparent)] px-3 py-2 text-[13px] text-bad">
-                    “Allow” for terminal commands lets Claude run any command, including ones that delete files, without asking.
-                  </p>
+                  <Note tone="bad">“Allow” for terminal commands lets Claude run any command, including ones that delete files, without asking.</Note>
                 )}
-              </div>
+              </>
             )}
+
             {section === 'projects' && <ProjectsSection />}
+
             {section === 'storage' && (
-              <div>
-                <h3 className="mb-2 text-[16px] font-semibold">Storage</h3>
-                <Row title="App data" desc={<span className="break-all font-mono text-[12px]">{info?.userData}</span>}>
-                  <span />
-                </Row>
-                <p className="text-[13px] leading-relaxed text-muted">
-                  Chats, projects and settings are stored locally in <span className="font-mono">atelier.sqlite</span>. Attached files are copied to <span className="font-mono">attachments</span>. The full
-                  agent transcripts (used to continue sessions) are kept by Claude Code in <span className="font-mono">%USERPROFILE%\.claude\projects</span>. No credentials are stored in the chat
-                  database.
+              <>
+                <Group>
+                  <Row title="App data" desc={<span className="break-all font-mono text-2xs">{info?.userData ?? '…'}</span>} />
+                </Group>
+                <p className="mt-4 text-sm leading-relaxed text-muted">
+                  Chats, projects and settings are stored in <span className="font-mono text-xs text-fg">atelier.sqlite</span>. Attached files are copied to{' '}
+                  <span className="font-mono text-xs text-fg">attachments</span>. The full agent transcripts used to continue sessions are kept by Claude Code in{' '}
+                  <span className="font-mono text-xs text-fg">%USERPROFILE%\.claude\projects</span>. No credentials are stored in the chat database.
                 </p>
-              </div>
+              </>
             )}
+
             {section === 'about' && (
-              <div>
-                <h3 className="mb-2 text-[16px] font-semibold">About Atelier</h3>
-                <Row title="Version">
-                  <span className="text-[13px]">{info?.version}</span>
-                </Row>
-                <Row title="Claude Agent SDK">
-                  <span className="text-[13px]">{info?.sdkVersion}</span>
-                </Row>
-                <Row title="Claude Code">
-                  <span className="text-[13px]">{auth?.cliVersion ?? '—'}</span>
-                </Row>
-                <p className="mt-3 text-[13px] leading-relaxed text-muted">
+              <>
+                <div className="mb-6 flex items-center gap-3">
+                  <svg width="40" height="40" viewBox="0 0 20 20" aria-hidden>
+                    <rect x="1" y="1" width="18" height="18" rx="5" fill="var(--accent)" />
+                    <path d="M6 6.5 9.5 10 6 13.5" fill="none" stroke="var(--accent-fg)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                    <path d="M11 13.5h3.5" stroke="var(--accent-fg)" strokeWidth="1.6" strokeLinecap="round" />
+                  </svg>
+                  <div>
+                    <div className="font-display text-lg font-semibold tracking-[-0.01em]">Atelier</div>
+                    <div className="text-xs text-muted">Version {info?.version ?? '…'}</div>
+                  </div>
+                </div>
+                <Group>
+                  <Row title="Claude Agent SDK">
+                    <span className="font-mono text-xs text-muted">{info?.sdkVersion ?? '…'}</span>
+                  </Row>
+                  <Row title="Claude Code">
+                    <span className="font-mono text-xs text-muted">{auth?.cliVersion ?? 'Not detected'}</span>
+                  </Row>
+                </Group>
+                <p className="mt-4 text-sm leading-relaxed text-muted">
                   Atelier is an independent app powered by Claude through the Claude Agent SDK. It is not made or endorsed by Anthropic.
                 </p>
-              </div>
+              </>
             )}
           </div>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }
