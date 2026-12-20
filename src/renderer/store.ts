@@ -50,6 +50,16 @@ export interface State {
   /** live Claude Code setup per project ('' = plain chats) */
   inspect: Record<string, InspectResult | undefined>;
   diagnostics: DiagEntry[];
+  paletteOpen: boolean;
+  confirm: ConfirmRequest | null;
+}
+
+export interface ConfirmRequest {
+  title: string;
+  body?: string;
+  confirmLabel: string;
+  danger?: boolean;
+  resolve: (ok: boolean) => void;
 }
 
 let state: State = {
@@ -76,6 +86,8 @@ let state: State = {
   configVersion: 0,
   inspect: {},
   diagnostics: [],
+  paletteOpen: false,
+  confirm: null,
 };
 
 const listeners = new Set<() => void>();
@@ -100,6 +112,16 @@ export function toast(msg: string) {
   setState({ toast: msg });
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => setState({ toast: null }), 4000);
+}
+
+/** Styled replacement for window.confirm(). Resolves true when the named action is chosen. */
+export function askConfirm(opts: Omit<ConfirmRequest, 'resolve'>): Promise<boolean> {
+  state.confirm?.resolve(false);
+  return new Promise((resolve) => setState({ confirm: { ...opts, resolve } }));
+}
+
+export function openPalette(open = true) {
+  setState({ paletteOpen: open });
 }
 
 export function errMsg(e: unknown) {
