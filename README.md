@@ -67,15 +67,17 @@ approval first) — otherwise you would be “offering Claude.ai login” in a t
 - **Stop** (Esc) interrupts the agent. **Retry** regenerates the last answer, **Edit** resends a message;
   both fork the Claude Code session at the right point.
 - Chats, projects and settings persist across restarts; sessions continue where they stopped.
-- Shortcuts: `Ctrl+N` new chat · `Ctrl+K` search · `Ctrl+B` sidebar · `Ctrl+,` settings · `Enter` / `Esc`
-  allow / deny a permission request.
+- Shortcuts: `Ctrl+N` new chat, `Ctrl+K` (or `Ctrl+Shift+P`) command palette for chats, projects and actions,
+  `Ctrl+B` sidebar, `Ctrl+,` settings, `Enter` / `Esc` allow / deny a permission request. Right-click a chat or
+  project for its actions.
 
 ## Features
 
 - Electron app (secure: `contextIsolation`, `sandbox`, no `nodeIntegration`, strict preload API, zod-validated
   IPC, CSP, navigation and pop-ups blocked)
-- Claude-Desktop-style UI in React + Tailwind, light / dark / system theme, native Windows title-bar controls,
-  remembered window size and position
+- Own design system (graphite neutrals, verdigris accent, Segoe UI Variable / Cascadia Code) in React + Tailwind:
+  light / dark / system theme, command palette, context menus, tooltips, animated but reduced-motion aware,
+  native Windows title-bar controls, remembered window size and position
 - Sidebar: new chat, search (titles and content), starred, projects with their chats, recents, collapse
 - Streaming Markdown with syntax-highlighted code blocks and copy buttons
 - Attachments via button or drag & drop
@@ -143,6 +145,7 @@ npm run build
 npm run test:agent   # 24 checks: streaming, Write/Edit/Bash, permissions allow/deny, acceptEdits,
                      # stop, session continuation, edit/regenerate forks, persistence, search, key storage
 npm run test:ui      # 15 checks: drives the built UI over DevTools, restarts the app, saves screenshots
+node tests/ui.visual.mjs  # seeds a realistic workspace and screenshots every main screen, light + dark, 900–2560 px
 node tests/smoke-packaged.mjs release/win-unpacked/Atelier.exe   # packaged-app smoke test
 ```
 
