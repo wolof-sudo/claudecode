@@ -93,7 +93,8 @@ function isAppUrl(url: string) {
 
 function overlayColors() {
   const dark = nativeTheme.shouldUseDarkColors;
-  return dark ? { color: '#1f1e1d', symbolColor: '#c9c6bf', height: 44 } : { color: '#faf9f5', symbolColor: '#3d3929', height: 44 };
+  // Matches the main canvas colour (--bg) so the native window controls sit flush in the header.
+  return dark ? { color: '#1a1c1d', symbolColor: '#c3cac7', height: 44 } : { color: '#f8f9f8', symbolColor: '#3a4341', height: 44 };
 }
 
 function applyTheme(theme: AppSettings['theme']) {
@@ -117,7 +118,7 @@ function createWindow() {
     minWidth: 760,
     minHeight: 520,
     show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1f1e1d' : '#faf9f5',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1a1c1d' : '#f8f9f8',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     titleBarOverlay: process.platform === 'darwin' ? undefined : overlayColors(),
     icon: path.join(__dirname, '..', 'build', 'icon.png'),
@@ -143,7 +144,7 @@ function createWindow() {
 
   nativeTheme.on('updated', () => {
     if (win && process.platform !== 'darwin') win.setTitleBarOverlay(overlayColors());
-    win?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1f1e1d' : '#faf9f5');
+    win?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1a1c1d' : '#f8f9f8');
   });
 
   if (DEV_URL) void win.loadURL(DEV_URL);

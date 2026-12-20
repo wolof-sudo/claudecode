@@ -1,15 +1,17 @@
 import { useEffect } from 'react';
 import { ChangesPanel } from './components/ChangesPanel';
 import { ChatView } from './components/ChatView';
+import { CommandPalette } from './components/CommandPalette';
 import { Header } from './components/Header';
+import { ConfirmHost, ToastHost } from './components/Overlays';
 import { SettingsModal } from './components/Settings';
 import { Sidebar } from './components/Sidebar';
-import { boot, getState, newChat, openSettings, updateSettings, useStore } from './store';
+import { TooltipLayer } from './components/ui';
+import { boot, getState, newChat, openPalette, openSettings, updateSettings, useStore } from './store';
 
 export function App() {
   const ready = useStore((s) => s.ready);
   const changesOpen = useStore((s) => s.changesOpen);
-  const toast = useStore((s) => s.toast);
 
   useEffect(() => {
     void boot();
@@ -18,9 +20,9 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
-      if (!mod) return;
+      if (!mod || e.altKey) return;
       const k = e.key.toLowerCase();
-      if (k === 'n') {
+      if (k === 'n' && !e.shiftKey) {
         e.preventDefault();
         newChat(null);
       } else if (k === ',') {
@@ -29,30 +31,31 @@ export function App() {
       } else if (k === 'b') {
         e.preventDefault();
         void updateSettings({ sidebarCollapsed: !getState().settings?.sidebarCollapsed });
+      } else if (k === 'k' || (k === 'p' && e.shiftKey)) {
+        e.preventDefault();
+        openPalette(!getState().paletteOpen);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  if (!ready) return <div className="h-full bg-bg" />;
+  if (!ready) return <div className="h-full bg-chrome" />;
   return (
-    <div className="flex h-full">
+    <div className="flex h-full bg-chrome">
       <Sidebar />
-      <main className="flex min-w-0 flex-1 flex-col">
+      <main className="relative flex min-w-0 flex-1 flex-col bg-bg">
         <Header />
-        <div className="flex min-h-0 flex-1">
+        <div className="relative flex min-h-0 flex-1">
           <ChatView />
           {changesOpen && <ChangesPanel />}
         </div>
       </main>
       <SettingsModal />
-      {toast && (
-        <div role="status" className="fade-in fixed bottom-6 left-1/2 z-[60] max-w-[560px] -translate-x-1/2 rounded-xl bg-fg px-4 py-2.5 text-[13.5px] text-bg shadow-lg">
-          {toast}
-        </div>
-      )}
+      <CommandPalette />
+      <ConfirmHost />
+      <ToastHost />
+      <TooltipLayer />
     </div>
   );
 }
-
