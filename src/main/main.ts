@@ -38,10 +38,16 @@ function init() {
   mkdirSync(userData, { recursive: true });
   store = new Store(path.join(userData, 'atelier.sqlite'));
   auth = new Auth(store, app.getVersion());
-  agent = new AgentManager(store, auth, sendEvent, {
-    scratch: path.join(userData, 'chats'),
-    attachments: path.join(userData, 'attachments'),
-  });
+  agent = new AgentManager(
+    store,
+    auth,
+    sendEvent,
+    {
+      scratch: path.join(userData, 'chats'),
+      attachments: path.join(userData, 'attachments'),
+    },
+    confirmProjectTrust,
+  );
   applyTheme(store.getSettings().theme);
   registerIpc();
   createWindow();
@@ -131,6 +137,25 @@ function createWindow() {
 
   if (DEV_URL) void win.loadURL(DEV_URL);
   else void win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+}
+
+/** Native (main-process) dialog, so a compromised renderer cannot answer it. */
+async function confirmProjectTrust(projectPath: string, files: string[]): Promise<boolean> {
+  const opts = {
+    type: 'warning' as const,
+    buttons: ['Trust this folder', 'Don\'t trust'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+    title: 'Trust this folder?',
+    message: `Do you trust the Claude Code settings in “${path.basename(projectPath) || projectPath}”?`,
+    detail:
+      `This folder contains Claude Code configuration that can run programs on your computer without asking you first (hooks, MCP servers, plugins):\n\n` +
+      files.map((f) => `  • ${f}`).join('\n') +
+      `\n\nOnly trust folders whose contents you know. If you don't trust it, Claude still works here but ignores the folder's own settings and CLAUDE.md. Atelier asks again if these files change.`,
+  };
+  const r = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+  return r.response === 0;
 }
 
 function sendEvent(e: AgentEvent) {

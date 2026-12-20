@@ -31,6 +31,7 @@ import type {
 import type { Auth } from './auth.js';
 import { claudeExecutablePath } from './claudeBinary.js';
 import type { Store } from './db.js';
+import { projectExecutableConfig } from './projects.js';
 
 const EDIT_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'];
 const TERMINAL_TOOLS = ['Bash', 'PowerShell', 'BashOutput', 'KillShell', 'KillBash'];
@@ -59,6 +60,12 @@ export interface AgentPaths {
   attachments: string;
 }
 
+/**
+ * Asks the user whether a project's executable Claude Code configuration
+ * (hooks, MCP servers, plugins …) may be used. Must resolve false when unsure.
+ */
+export type ConfirmProjectTrust = (projectPath: string, files: string[]) => Promise<boolean>;
+
 export class AgentManager {
   private running = new Map<string, Running>();
   private pending = new Map<string, PendingPermission>();
@@ -69,7 +76,31 @@ export class AgentManager {
     private auth: Auth,
     private emit: (e: AgentEvent) => void,
     private paths: AgentPaths,
+    private confirmTrust: ConfirmProjectTrust = async () => false,
   ) {}
+
+  /**
+   * Trust gate (audit fix, P0). Claude Code runs hooks and starts MCP servers
+   * from a project's .claude/settings*.json and .mcp.json without any prompt.
+   * The CLI asks "Do you trust this folder?" first; the SDK does not, so
+   * Atelier asks itself, and asks again whenever those files change.
+   * Untrusted projects run with user settings only (no project settings,
+   * no project CLAUDE.md).
+   */
+  private async projectTrusted(projectPath: string): Promise<boolean> {
+    const cfg = projectExecutableConfig(projectPath);
+    if (!cfg.hash) return true;
+    const key = `trust:${projectPath}`;
+    if (this.store.getKv(key) === cfg.hash) return true;
+    let ok = false;
+    try {
+      ok = await this.confirmTrust(projectPath, cfg.files);
+    } catch {
+      ok = false;
+    }
+    if (ok) this.store.setKv(key, cfg.hash);
+    return ok;
+  }
 
   isRunning(conversationId: string) {
     return this.running.has(conversationId);
@@ -183,9 +214,37 @@ export class AgentManager {
         result.updatedPermissions = opts.suggestions.map((s: PermissionUpdate) =>
           'destination' in s ? ({ ...s, destination: 'session' } as PermissionUpdate) : s,
         );
+        // Audit fix (P1): 'session' rules live only as long as this Claude Code
+        // process, i.e. this one turn. Remember them for the rest of the chat.
+        this.rememberChatRules(conversationId, opts.suggestions);
       }
       return result;
     };
+  }
+
+  /** What the user granted with "Always allow in this chat" (rules + directories). */
+  chatGrants(conversationId: string): { rules: string[]; dirs: string[] } {
+    try {
+      const v = JSON.parse(this.store.getKv(`chatGrants:${conversationId}`) ?? '{}') as { rules?: unknown; dirs?: unknown };
+      const strs = (a: unknown) => (Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string') : []);
+      return { rules: strs(v.rules), dirs: strs(v.dirs) };
+    } catch {
+      return { rules: [], dirs: [] };
+    }
+  }
+
+  private rememberChatRules(conversationId: string, suggestions: PermissionUpdate[]) {
+    const cur = this.chatGrants(conversationId);
+    const rules = new Set(cur.rules);
+    const dirs = new Set(cur.dirs);
+    for (const s of suggestions) {
+      if (s.type === 'addRules' && s.behavior === 'allow') {
+        for (const r of s.rules) rules.add(r.ruleContent ? `${r.toolName}(${r.ruleContent})` : r.toolName);
+      } else if (s.type === 'addDirectories') {
+        for (const d of s.directories) dirs.add(d);
+      }
+    }
+    this.store.setKv(`chatGrants:${conversationId}`, JSON.stringify({ rules: [...rules].slice(0, 200), dirs: [...dirs].slice(0, 50) }));
   }
 
   // ------------------------------------------------------------------ send
@@ -346,11 +405,15 @@ export class AgentManager {
     apply(pol.fileEdits, EDIT_TOOLS);
     apply(pol.terminal, TERMINAL_TOOLS);
     apply(pol.network, NETWORK_TOOLS);
+    const grants = this.chatGrants(conv.id);
+    allowed.push(...grants.rules);
+
+    const trusted = isCoding ? await this.projectTrusted(cwd) : true;
 
     const options: Options = {
       abortController: running.abort,
       cwd,
-      additionalDirectories: existsSync(attachDir) ? [attachDir] : [],
+      additionalDirectories: [...(existsSync(attachDir) ? [attachDir] : []), ...grants.dirs.filter((d) => existsSync(d))],
       env: await this.auth.childEnv(),
       pathToClaudeCodeExecutable: claudeExecutablePath(),
       includePartialMessages: true,
@@ -358,7 +421,7 @@ export class AgentManager {
       canUseTool: this.makeCanUseTool(conv.id, pol, deniedIds),
       allowedTools: allowed,
       disallowedTools: disallowed,
-      settingSources: isCoding ? ['user', 'project', 'local'] : ['user'],
+      settingSources: isCoding && trusted ? ['user', 'project', 'local'] : ['user'],
       systemPrompt: isCoding ? { type: 'preset', preset: 'claude_code' } : CHAT_SYSTEM_PROMPT,
       hooks: isCoding
         ? {
@@ -402,9 +465,16 @@ export class AgentManager {
       assistant.error = running.stopped ? 'Stopped' : errorText;
       // drop empty trailing text blocks
       assistant.blocks = blocks.filter((b) => !(b.type === 'text' && !b.text.trim()));
-      this.store.saveMessage(assistant);
-      const fresh = this.store.getConversation(conv.id) ?? conv;
-      this.emit({ kind: 'turn-end', conversationId: conv.id, message: assistant, conversation: fresh });
+      // Audit fix (P2): the chat may have been deleted while the turn ran.
+      const fresh = this.store.getConversation(conv.id);
+      if (fresh) {
+        try {
+          this.store.saveMessage(assistant);
+        } catch (e) {
+          assistant.error = `${assistant.error ? assistant.error + '\n' : ''}Could not save this answer: ${(e as Error).message}`;
+        }
+        this.emit({ kind: 'turn-end', conversationId: conv.id, message: assistant, conversation: this.store.getConversation(conv.id) ?? fresh });
+      }
     }
   }
 

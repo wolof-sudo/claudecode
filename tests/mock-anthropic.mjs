@@ -35,6 +35,14 @@ function plan(body) {
   const t = u.text;
   if (/MAKE_FILE/.test(t)) return { kind: 'tool', name: 'Write', input: { file_path: 'notes/hello.txt', content: 'hello from the agent\n' } };
   if (/EDIT_FILE/.test(t)) return { kind: 'tool', name: 'Edit', input: { file_path: 'notes/hello.txt', old_string: 'hello from the agent', new_string: 'hello, edited by the agent' } };
+  // Extra triggers used by tests/audit.e2e.ts
+  if (/ENV_CMD/.test(t)) return { kind: 'tool', name: 'Bash', input: { command: 'echo "KEYPREFIX=$(printenv ANTHROPIC_API_KEY | cut -c1-11)"', description: 'Print env' } };
+  if (/NODE_CMD/.test(t)) return { kind: 'tool', name: 'Bash', input: { command: 'node -e "console.log(6*7)"', description: 'Run node' } };
+  if (/DEL_CMD/.test(t)) return { kind: 'tool', name: 'Bash', input: { command: 'rm notes/hello.txt && echo deleted', description: 'Delete a file' } };
+  const outside = /OUTSIDE_WRITE (\S+)/.exec(t);
+  if (outside) return { kind: 'tool', name: 'Write', input: { file_path: outside[1], content: 'written outside the project\n' } };
+  const readAbs = /READ_ABS (\S+)/.exec(t);
+  if (readAbs) return { kind: 'tool', name: 'Read', input: { file_path: readAbs[1] } };
   if (/RUN_CMD/.test(t)) return { kind: 'tool', name: 'Bash', input: { command: 'echo mock-output > notes/cmd.txt && cat notes/cmd.txt', description: 'Write and print a test line' } };
   const echo = t.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim().slice(-200);
   return { kind: 'text', text: `**Mock reply.** You said: ${echo}\n\n\`\`\`js\nconsole.log("hi");\n\`\`\`` };

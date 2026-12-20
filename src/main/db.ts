@@ -88,6 +88,10 @@ export class Store {
       .run(key, value);
   }
 
+  deleteKv(key: string) {
+    this.db.prepare('DELETE FROM kv WHERE key = ?').run(key);
+  }
+
   // ---------- projects ----------
   listProjects(): Project[] {
     return (this.db.prepare('SELECT * FROM projects ORDER BY last_opened_at DESC').all() as Row[]).map(toProject);
@@ -166,6 +170,7 @@ export class Store {
 
   deleteConversation(id: string) {
     this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
+    this.deleteKv(`chatGrants:${id}`);
   }
 
   searchConversations(query: string): SearchHit[] {

@@ -18,7 +18,8 @@
     "dist:win": "npm run build && node scripts/ensure-win-binary.mjs && electron-builder --win nsis --x64 --publish never",
     "dist:dir": "npm run build && electron-builder --dir --publish never",
     "test:agent": "node tests/run-agent-e2e.mjs",
-    "test:ui": "node tests/ui.e2e.mjs"
+    "test:ui": "node tests/ui.e2e.mjs",
+    "test:audit": "node tests/run-audit-e2e.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.353"
@@ -77,6 +78,11 @@
       "icon": "build/icon.ico",
       "artifactName": "Atelier-Setup-${version}-x64.${ext}",
       "files": [
+        "dist/**",
+        "dist-electron/**",
+        "!dist-electron/**/*.map",
+        "build/icon.png",
+        "package.json",
         "!node_modules/@anthropic-ai/claude-agent-sdk-linux*/**",
         "!node_modules/@anthropic-ai/claude-agent-sdk-darwin*/**",
         "!node_modules/@anthropic-ai/claude-agent-sdk-win32-arm64/**"
@@ -99,8 +105,14 @@
         "dir"
       ],
       "files": [
+        "dist/**",
+        "dist-electron/**",
+        "!dist-electron/**/*.map",
+        "build/icon.png",
+        "package.json",
         "!node_modules/@anthropic-ai/claude-agent-sdk-win32*/**",
-        "!node_modules/@anthropic-ai/claude-agent-sdk-darwin*/**"
+        "!node_modules/@anthropic-ai/claude-agent-sdk-darwin*/**",
+        "!node_modules/@anthropic-ai/claude-agent-sdk-linux-x64-musl/**"
       ]
     }
   }
