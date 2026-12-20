@@ -7,8 +7,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Least privilege by default (audit S10); only the release step gets write access.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   test-linux:
@@ -21,9 +22,17 @@ jobs:
           cache: npm
       - run: npm ci
       - run: sudo apt-get update && sudo apt-get install -y xvfb
+      - run: npm run lint
+      - name: Unit tests (plain Node, no Electron)
+        run: npm run test:unit
       - run: npm run build
       - name: Agent end-to-end (real SDK + real Claude Code binary, mock model)
         run: npm run test:agent
+      - name: Feature integration (trust, MCP, plugins, hooks, slash commands, questions, plan, rewind)
+        run: npm run test:features
+      - name: Audit checks (C and D are known open findings, see AUDIT_REPORT.md)
+        run: npm run test:audit
+        continue-on-error: true
       - name: UI end-to-end
         run: npm run test:ui
         env:
@@ -36,6 +45,8 @@ jobs:
 
   windows:
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -43,6 +54,16 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Unit tests on Windows (paths, junctions, front matter, env)
+        run: npm run test:unit
+      - run: npm run build
+      - name: Agent end-to-end on Windows (real Claude Code binary)
+        run: npm run test:agent
+      - name: Feature integration on Windows (real Claude Code binary)
+        run: npm run test:features
+      - name: Audit checks on Windows (C and D are known open findings)
+        run: npm run test:audit
+        continue-on-error: true
       - name: Build installer
         run: npm run dist:win
       - name: Smoke-test the packaged app (launch + one real agent turn)

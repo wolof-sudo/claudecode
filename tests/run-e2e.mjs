@@ -32,7 +32,9 @@ rmSync(home, { recursive: true, force: true });
 mkdirSync(home, { recursive: true });
 
 const KEEP = ['PATH', 'Path', 'TMPDIR', 'TEMP', 'TMP', 'DISPLAY', 'XAUTHORITY', 'LANG', 'SystemRoot', 'SYSTEMROOT', 'windir', 'ComSpec', 'COMSPEC', 'PATHEXT',
-  'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'CommonProgramFiles', 'SystemDrive', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OS', 'CI', 'GITHUB_ACTIONS'];
+  'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'CommonProgramFiles', 'SystemDrive', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OS', 'CI', 'GITHUB_ACTIONS',
+  // Claude Code on Windows needs Git Bash; keep an explicit location if the machine sets one
+  'CLAUDE_CODE_GIT_BASH_PATH'];
 const env = {};
 for (const k of KEEP) if (process.env[k] !== undefined) env[k] = process.env[k];
 Object.assign(env, {
@@ -54,6 +56,10 @@ const cmd = process.platform === 'linux' && !process.env.DISPLAY ? 'xvfb-run' : 
 const child = spawn(cmd, cmd === 'xvfb-run' ? ['-a', electron, ...args] : args, { stdio: 'inherit', env });
 child.on('exit', (code) => {
   mock.kill();
-  rmSync(home, { recursive: true, force: true });
+  try {
+    rmSync(home, { recursive: true, force: true });
+  } catch {
+    /* Windows may still hold a file open for a moment */
+  }
   process.exit(code ?? 1);
 });
