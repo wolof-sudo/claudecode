@@ -160,8 +160,59 @@ try {
   await ui.pressEnter('textarea[aria-label=Message]');
   check('command permission shown', await ui.waitText('Run this command?', 60000));
   await ui.shot('08-command-permission.png');
+
+  // while Claude works (here: waits for a permission) a second message is queued and sent afterwards
+  await ui.typeInto('textarea[aria-label=Message]', 'QUEUED follow-up');
+  await ui.pressEnter('textarea[aria-label=Message]');
+  check('a message written while Claude works is queued', (await ui.waitText('Sent when Claude is done', 5000)) && !(await ui.evaluate('document.body.innerText.includes("You said: QUEUED")')));
+  await ui.shot('08b-queued.png');
+
+  await ui.typeInto('textarea[aria-label=Message]', 'half a thought');
+  await ui.click('Allow once');
+  check('the queued message is sent when the turn ends', await ui.waitText('You said: QUEUED follow-up', 60000));
+  check('text typed in the meantime stays in the message box', (await ui.evaluate('document.querySelector("textarea[aria-label=Message]").value')) === 'half a thought');
+
+  // drafts belong to their chat
+  await ui.click('New chat');
+  await sleep(300);
+  check('a draft does not follow into another chat', (await ui.evaluate('document.querySelector("textarea[aria-label=Message]").value')) === '');
+  await ui.click('MAKE_FILE in the project');
+  await sleep(500);
+  check('the draft is back in its own chat', (await ui.evaluate('document.querySelector("textarea[aria-label=Message]").value')) === 'half a thought');
+
+  // @ mentions a project file
+  const box = 'document.querySelector("textarea[aria-label=Message]")';
+  await ui.evaluate(`${box}.focus(), ${box}.select(), true`);
+  await ui.cdp.send('Input.insertText', { text: 'look at @hel' });
+  check('@ lists project files', await ui.waitText('hello.txt', 5000) && (await ui.evaluate(`!!document.querySelector('[role=listbox][aria-label="Project files"]')`)));
+  await ui.shot('08c-mention.png');
+  await ui.pressEnter('textarea[aria-label=Message]');
+  await sleep(300);
+  check('Enter inserts the file', (await ui.evaluate(`${box}.value`)) === 'look at @notes/hello.txt ', await ui.evaluate(`${box}.value`));
+
+  // a screenshot from the clipboard has no path on disk
+  await ui.evaluate(`(() => { const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array([137,80,78,71])], 'image.png', { type: 'image/png' })); ${box}.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); return true; })()`);
+  check('a pasted screenshot is attached', await ui.waitText('image.png', 5000));
+  await ui.shot('08d-pasted-image.png');
+
+  // sending something that cannot be sent gives it back
+  rmSync(path.join(userData, 'attachments', '_pasted'), { recursive: true, force: true });
+  await ui.pressEnter('textarea[aria-label=Message]');
+  await sleep(1200);
+  check('a message that cannot be sent goes back into the box', (await ui.evaluate(`${box}.value`)).startsWith('look at @notes/hello.txt') && (await ui.evaluate('document.body.innerText.includes("image.png")')), await ui.evaluate(`${box}.value`));
+  await ui.shot('08e-given-back.png');
+  await ui.click('Remove image.png');
+  await ui.typeInto('textarea[aria-label=Message]', 'RUN_CMD again');
+  await ui.pressEnter('textarea[aria-label=Message]');
+  await ui.waitText('Run this command?', 60000);
+  await ui.evaluate('location.reload(), true');
+  await sleep(1500);
+  await ui.waitText('Just chat', 30000);
+  await ui.click('MAKE_FILE in the project');
+  check('after a window reload the open permission request is still answerable', await ui.waitText('Run this command?', 10000));
   await ui.click('Allow once');
   await ui.waitText('Tool said', 60000);
+  for (let i = 0; i < 40 && (await ui.evaluate(`!!document.querySelector('[aria-label="Stop"]')`)); i++) await sleep(250);
 
   await ui.evaluate(`window.atelier.settings.set({ theme: 'dark' }).then(() => document.documentElement.classList.add('dark'))`);
   await ui.shot('09-dark.png');
@@ -170,6 +221,22 @@ try {
   await ui.click('Settings (Ctrl+,)');
   await ui.click('Permissions');
   await ui.shot('11-dark-permissions.png');
+  // Esc closes only what is on top
+  const esc = async () => {
+    for (const type of ['keyDown', 'keyUp']) await ui.cdp.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await sleep(400);
+  };
+  await ui.click('Projects');
+  await ui.click('Remove from Atelier');
+  await ui.waitText('Remove demo-project from Atelier?', 5000);
+  await esc();
+  check('Esc on a confirmation keeps the settings open', (await ui.evaluate(`[...document.querySelectorAll('[role=dialog]')].map(d => d.getAttribute('aria-label')).join()`)) === 'Settings');
+  await ui.click('General');
+  await sleep(200);
+  await ui.evaluate(`document.querySelector('[role=dialog] [aria-label="Permission mode"]').click(), true`);
+  await sleep(400);
+  await esc();
+  check('Esc on an open dropdown keeps the settings open', (await ui.evaluate(`document.querySelectorAll('[role=dialog]').length + '/' + document.querySelectorAll('[role=dialog] [role=listbox]').length`)) === '1/0');
   await ui.evaluate('setTimeout(() => window.close(), 50), true');
 } catch (e) {
   check('unexpected error', false, e.stack);

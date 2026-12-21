@@ -371,6 +371,7 @@ export function Dropdown<T extends string>({
   disabled,
   variant = 'ghost',
   heading,
+  shrink = false,
 }: {
   value: T;
   options: MenuOption<T>[];
@@ -382,6 +383,8 @@ export function Dropdown<T extends string>({
   disabled?: boolean;
   variant?: 'ghost' | 'field';
   heading?: string;
+  /** gives way first when the row gets too narrow */
+  shrink?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -398,7 +401,7 @@ export function Dropdown<T extends string>({
   }, [open, state]);
   const current = options.find((o) => o.value === value);
   return (
-    <div className="relative" ref={ref}>
+    <div className={cx('relative', shrink ? 'min-w-0' : 'shrink-0')} ref={ref}>
       <button
         ref={btnRef}
         type="button"
@@ -415,7 +418,7 @@ export function Dropdown<T extends string>({
           }
         }}
         className={cx(
-          'inline-flex h-8 max-w-[240px] items-center gap-1.5 rounded-md px-2.5 text-sm transition-[background-color,color,box-shadow] duration-[120ms] disabled:opacity-45',
+          'inline-flex h-8 max-w-[min(240px,100%)] items-center gap-1.5 rounded-md px-2.5 text-sm transition-[background-color,color,box-shadow] duration-[120ms] disabled:opacity-45',
           variant === 'ghost' && 'text-muted hover:bg-hover hover:text-fg active:bg-press',
           variant === 'field' && 'bg-raised text-fg shadow-[0_0_0_1px_var(--line-strong)] hover:shadow-[0_0_0_1px_color-mix(in_srgb,var(--fg)_28%,transparent)]',
           open && variant === 'ghost' && 'bg-hover text-fg',
@@ -467,6 +470,8 @@ export function Dropdown<T extends string>({
 }
 
 /* ------------------------------------------------------------------ dialog */
+/** open dialogs, the last one is on top (e.g. a confirmation over the settings) */
+const dialogStack: symbol[] = [];
 const FOCUSABLE = 'button:not([disabled]),[href],input:not([disabled]),select,textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
 export function Dialog({
@@ -493,14 +498,19 @@ export function Dialog({
   useEffect(() => {
     if (!open) return;
     restore.current = document.activeElement as HTMLElement;
+    const self = Symbol('dialog');
+    dialogStack.push(self);
     const t = requestAnimationFrame(() => {
       const el = ref.current;
       const target = (initialFocus && el?.querySelector<HTMLElement>(initialFocus)) || el?.querySelector<HTMLElement>(FOCUSABLE);
       target?.focus();
     });
     const onKey = (e: KeyboardEvent) => {
+      if (dialogStack.at(-1) !== self) return;
       if (e.key === 'Escape') {
-        e.stopPropagation();
+        // an open dropdown inside the dialog closes first
+        if ((e.target as HTMLElement | null)?.closest?.('[role=listbox],[role=menu]')) return;
+        e.stopImmediatePropagation();
         onCloseRef.current();
       } else if (e.key === 'Tab' && ref.current) {
         const f = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null);
@@ -515,6 +525,7 @@ export function Dialog({
     return () => {
       cancelAnimationFrame(t);
       window.removeEventListener('keydown', onKey, true);
+      dialogStack.splice(dialogStack.indexOf(self), 1);
       restore.current?.focus?.();
     };
   }, [open, initialFocus]);

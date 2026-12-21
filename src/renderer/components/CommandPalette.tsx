@@ -45,8 +45,19 @@ export function CommandPalette() {
 
   useEffect(() => {
     if (!q.trim()) return setHits([]);
-    const t = setTimeout(() => void api.conversations.search(q.trim()).then(setHits), 120);
-    return () => clearTimeout(t);
+    let current = true; // a slow answer to an older query must not replace newer results
+    const t = setTimeout(
+      () =>
+        void api.conversations.search(q.trim()).then(
+          (h) => current && setHits(h),
+          () => current && setHits([]),
+        ),
+      120,
+    );
+    return () => {
+      current = false;
+      clearTimeout(t);
+    };
   }, [q]);
 
   const close = () => openPalette(false);

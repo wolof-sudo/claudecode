@@ -103,6 +103,44 @@ app.whenReady().then(async () => {
     // in SDK mode it starts them once the project settings are loaded (verified).
     const p = store.upsertProject(proj, 'proj');
 
+    if (want('robust')) {
+      const att = path.join(root, 'report.txt');
+      write(att, 'numbers');
+      const c = store.createConversation(null);
+      const first = await agent.send({ ...base, conversationId: c.id, text: 'with a file', attachments: [att] });
+      const end1 = await untilEnd(c.id);
+      // the window keeps its copy up to date from partial snapshots only
+      let copy: unknown[] = [];
+      let sent = 0;
+      for (const e of events) if (e.kind === 'block-snapshot' && e.conversationId === c.id) ((copy = [...copy.slice(0, e.from), ...e.blocks]), sent++);
+      check('R6 partial snapshots add up to the full answer', sent > 0 && end1.end.kind === 'turn-end' && JSON.stringify(copy) === JSON.stringify(end1.end.message.blocks), `snapshots=${sent}`);
+
+      const stored = first.userMessage.attachments![0];
+      const again = await agent.send({ ...base, conversationId: c.id, text: 'with a file', attachments: [stored.path], replaceFromMessageId: first.userMessage.id });
+      await untilEnd(c.id);
+      check('R7 retry keeps the attachment name and does not copy it again', again.userMessage.attachments![0].name === 'report.txt' && again.userMessage.attachments![0].path === stored.path, again.userMessage.attachments![0].name);
+
+      const before = store.listMessages(c.id).length;
+      const failed = await agent
+        .send({ ...base, conversationId: c.id, text: 'edited', attachments: [path.join(root, 'gone.txt')], replaceFromMessageId: again.userMessage.id })
+        .then(() => 'sent', () => 'refused');
+      check('R8 an edit that cannot be sent leaves the history alone', failed === 'refused' && store.listMessages(c.id).length === before, `${before} -> ${store.listMessages(c.id).length}`);
+
+      // Claude Code cannot be started: the chat must end with an error instead of "working" forever
+      const childEnv = auth.childEnv.bind(auth);
+      auth.childEnv = async () => {
+        throw new Error('relay down');
+      };
+      const c2 = store.createConversation(null);
+      const ended = untilEnd(c2.id);
+      await agent.send({ ...base, conversationId: c2.id, text: 'hi' });
+      const e2 = (await ended).end;
+      auth.childEnv = childEnv;
+      check('R9 a failed start ends the turn with an error', e2.kind === 'turn-end' && /relay down/.test(e2.message.error ?? '') && !agent.isRunning(c2.id));
+      await agent.send({ ...base, conversationId: c2.id, text: 'hi again' });
+      check('R10 the chat works again afterwards', textOf((await untilEnd(c2.id)).end).includes('hi again'));
+    }
+
     if (want('trust')) {
       // T1: untrusted → nothing of the project is loaded
       const i0 = await agent.inspect(p.id, true);
@@ -176,7 +214,8 @@ app.whenReady().then(async () => {
       events.length = 0;
       await agent.send({ ...base, permissionMode: 'plan', conversationId: c.id, text: 'PLAN_EXIT' });
       const r2 = await untilEnd(c.id, (q) => (q.kind === 'plan' ? { decision: 'allow', mode: 'acceptEdits' } : 'allow'));
-      check('P4 approving switches to the chosen mode', store.getSettings().permissionMode === 'acceptEdits' && events.some((e) => e.kind === 'mode-changed'), `mode=${store.getSettings().permissionMode}`);
+      const mode = store.getConversation(c.id)?.permissionMode;
+      check('P4 approving switches this chat to the chosen mode, not the default for all chats', mode === 'acceptEdits' && store.getSettings().permissionMode === 'default' && events.some((e) => e.kind === 'mode-changed'), `chat=${mode} default=${store.getSettings().permissionMode}`);
       check('P5 approved plan turn ends normally', !r2.end.message.error, r2.end.message.error ?? '');
       store.saveSettings({ ...store.getSettings(), permissionMode: 'default' });
     }

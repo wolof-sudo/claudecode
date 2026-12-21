@@ -26,6 +26,8 @@ export interface AppSettings {
   policies: PermissionPolicies;
   authMode: 'subscription' | 'apiKey';
   sidebarCollapsed: boolean;
+  /** desktop notification when Claude finishes or needs an answer while Atelier is in the background */
+  notifications: boolean;
 }
 
 export interface Project {
@@ -43,6 +45,8 @@ export interface Conversation {
   sessionId: string | null;
   starred: boolean;
   model: string | null;
+  /** permission mode chosen for this chat; null = the default from the settings */
+  permissionMode: PermissionModeChoice | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -170,14 +174,14 @@ export interface PermissionAnswer {
 
 export type AgentEvent =
   | { kind: 'turn-start'; conversationId: string; messageId: string }
-  | { kind: 'text'; conversationId: string; messageId: string; delta: string }
-  | { kind: 'thinking'; conversationId: string; messageId: string; delta: string }
-  | { kind: 'block-snapshot'; conversationId: string; messageId: string; blocks: Block[] }
+  /** the blocks from index `from` on; everything before it is unchanged since the last event */
+  | { kind: 'block-snapshot'; conversationId: string; messageId: string; from: number; blocks: Block[] }
   | { kind: 'permission'; request: PermissionRequest }
   | { kind: 'permission-resolved'; conversationId: string; requestId: string }
-  | { kind: 'status'; conversationId: string; text: string | null }
   | { kind: 'mode-changed'; conversationId: string; mode: PermissionModeChoice }
   | { kind: 'trust-changed'; projectId: string }
+  /** the user clicked a notification */
+  | { kind: 'open-conversation'; conversationId: string }
   | { kind: 'diagnostic'; entry: DiagEntry }
   | {
       kind: 'turn-end';
@@ -185,6 +189,14 @@ export type AgentEvent =
       message: ChatMessage;
       conversation: Conversation;
     };
+
+/** A turn that is running right now, for a window that (re)loads in the middle of it. */
+export interface LiveState {
+  conversationId: string;
+  messageId: string;
+  blocks: Block[];
+  permissions: PermissionRequest[];
+}
 
 export interface SearchHit {
   conversationId: string;

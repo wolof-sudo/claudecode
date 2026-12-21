@@ -1,7 +1,6 @@
 import { FileDiff, Folder, Settings } from 'lucide-react';
 import type { EffortChoice } from '../../shared/types';
-import { api } from '../api';
-import { openSettings, setState, useStore } from '../store';
+import { openSettings, setState, revealProject, useStore } from '../store';
 import { IconButton, StatusDot, type MenuOption } from './ui';
 import { TrustBadge } from './extensions/TrustPanel';
 
@@ -65,7 +64,7 @@ export function Header() {
         {project && (
           <button
             type="button"
-            onClick={() => void api.projects.reveal(project.id)}
+            onClick={() => void revealProject(project.id)}
             data-tip={project.path}
             className="inline-flex h-6 min-w-0 max-w-[200px] shrink items-center gap-1.5 rounded-sm px-1.5 text-xs text-muted transition-colors hover:bg-hover hover:text-fg"
           >

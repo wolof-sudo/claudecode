@@ -38,6 +38,7 @@ jobs:
       - run: npm run lint
       - name: Unit tests (plain Node, no Electron)
         run: npm run test:unit
+      - run: npm run test:mascot
       - run: npm run build
       - name: Agent end-to-end (real SDK + real Claude Code binary, mock model)
         run: npm run test:agent

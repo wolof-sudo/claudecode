@@ -63,7 +63,7 @@ function Body({ r }: { r: PermissionRequest }) {
     return (
       <>
         <p className="mb-2 truncate font-mono text-xs text-muted" title={s(i.file_path)}>{s(i.file_path)}</p>
-        <pre className="scroll-thin max-h-56 overflow-auto rounded-md bg-code px-3 py-2.5 font-mono text-xs leading-[1.6] shadow-[inset_0_0_0_1px_var(--line)]">{s(i.content).slice(0, 4000)}</pre>
+        <pre className="scroll-thin max-h-56 overflow-auto rounded-md bg-code px-3 py-2.5 font-mono text-xs leading-[1.6] shadow-[inset_0_0_0_1px_var(--line)]">{s(i.content)}</pre>
       </>
     );
   }

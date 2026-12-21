@@ -1,5 +1,5 @@
 import { Brain, ChevronRight, Pencil, RotateCcw } from 'lucide-react';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import type { Block, ChatMessage } from '../../shared/types';
 import { ActivityGroup } from './Activity';
 import { AttachmentChip } from './Composer';
@@ -70,7 +70,8 @@ function ActionButton({ icon, children, onClick }: { icon: React.ReactNode; chil
   );
 }
 
-export function AssistantMessage({
+/** Memoised: while an answer streams in, the finished messages above it are not rendered again. */
+export const AssistantMessage = memo(function AssistantMessage({
   blocks,
   live,
   error,
@@ -139,16 +140,16 @@ export function AssistantMessage({
       )}
     </article>
   );
-}
+});
 
-export function UserMessage({
+export const UserMessage = memo(function UserMessage({
   message,
   onEdit,
   canEdit,
   canRestore,
 }: {
   message: ChatMessage;
-  onEdit: (text: string) => void;
+  onEdit: (message: ChatMessage, text: string) => void;
   canEdit: boolean;
   canRestore?: boolean;
 }) {
@@ -167,7 +168,7 @@ export function UserMessage({
             if (e.key === 'Escape') (e.stopPropagation(), setEditing(false));
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && draft.trim()) {
               setEditing(false);
-              onEdit(draft);
+              onEdit(message, draft);
             }
           }}
           rows={Math.min(12, Math.max(2, draft.split('\n').length))}
@@ -184,7 +185,7 @@ export function UserMessage({
             disabled={!draft.trim()}
             onClick={() => {
               setEditing(false);
-              onEdit(draft);
+              onEdit(message, draft);
             }}
           >
             Send
@@ -224,4 +225,4 @@ export function UserMessage({
       </div>
     </div>
   );
-}
+});

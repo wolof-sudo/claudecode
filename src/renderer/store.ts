@@ -12,10 +12,12 @@ import type {
   ChatMessage,
   Conversation,
   ModelOption,
+  PermissionModeChoice,
   PermissionRequest,
   Project,
 } from '../shared/types';
 import { api } from './api';
+import { EMPTY_DRAFT, MAX_ATTACHMENTS, applyBlocks, effortFor, isEmptyDraft, restoreIntoDraft, type Draft } from './lib/composer';
 
 export interface LiveTurn {
   messageId: string;
@@ -24,6 +26,7 @@ export interface LiveTurn {
 
 export interface State {
   ready: boolean;
+  bootError: string | null;
   settings: AppSettings | null;
   auth: AuthStatus | null;
   authChecking: boolean;
@@ -35,6 +38,12 @@ export interface State {
   currentId: string | null;
   /** project chosen for the next new chat (draft) */
   draftProjectId: string | null;
+  /** permission mode picked for the next new chat; null = the default from the settings */
+  draftMode: PermissionModeChoice | null;
+  /** unsent text and files per chat; NEW_CHAT for the start screen */
+  drafts: Record<string, Draft | undefined>;
+  /** messages written while Claude was still working, sent one by one as turns finish */
+  queue: Record<string, Draft[] | undefined>;
   messages: Record<string, ChatMessage[]>;
   live: Record<string, LiveTurn | undefined>;
   running: Record<string, boolean>;
@@ -64,6 +73,7 @@ export interface ConfirmRequest {
 
 let state: State = {
   ready: false,
+  bootError: null,
   settings: null,
   auth: null,
   authChecking: false,
@@ -74,6 +84,9 @@ let state: State = {
   conversations: [],
   currentId: null,
   draftProjectId: null,
+  draftMode: null,
+  drafts: {},
+  queue: {},
   messages: {},
   live: {},
   running: {},
@@ -130,25 +143,31 @@ export function errMsg(e: unknown) {
 }
 
 // ------------------------------------------------------------------ actions
+let booted = false;
 export async function boot() {
-  const [settings, projects, conversations, running] = await Promise.all([
-    api.settings.get(),
-    api.projects.list(),
-    api.conversations.list(),
-    api.agent.running(),
-  ]);
-  setState({
-    settings,
-    projects,
-    conversations,
-    running: Object.fromEntries(running.map((id) => [id, true])),
-    ready: true,
-  });
-  applyThemeClass(settings.theme);
-  api.agent.onEvent(onAgentEvent);
-  void refreshAuth(false);
-  void api.diag.list().then((d) => setState({ diagnostics: d }));
-  for (const p of projects) void refreshTrust(p.id);
+  if (booted) return; // StrictMode runs effects twice in development
+  booted = true;
+  try {
+    api.agent.onEvent(onAgentEvent);
+    // Turns run in the main process: after a reload of the window they are still
+    // going, possibly waiting for a permission. Events that arrive before this
+    // answer are already part of it.
+    const live = api.agent.live().then((turns) =>
+      setState({
+        running: Object.fromEntries(turns.map((t) => [t.conversationId, true])),
+        live: Object.fromEntries(turns.map((t) => [t.conversationId, { messageId: t.messageId, blocks: t.blocks }])),
+        permissions: turns.flatMap((t) => t.permissions),
+      }),
+    );
+    const [settings, projects, conversations] = await Promise.all([api.settings.get(), api.projects.list(), api.conversations.list(), live]);
+    setState({ settings, projects, conversations, ready: true });
+    applyThemeClass(settings.theme);
+    void refreshAuth(false);
+    void api.diag.list().then((d) => setState({ diagnostics: d }));
+    for (const p of projects) void refreshTrust(p.id);
+  } catch (e) {
+    setState({ bootError: errMsg(e) });
+  }
 }
 
 export function applyThemeClass(theme: AppSettings['theme']) {
@@ -185,18 +204,34 @@ export async function updateSettings(patch: Partial<AppSettings>) {
 }
 
 export async function openConversation(id: string | null) {
-  setState({ currentId: id, changesOpen: id ? state.changesOpen : false });
+  setState({ currentId: id, changesOpen: id ? state.changesOpen : false, settingsOpen: false });
   if (!id) return;
   if (!state.messages[id]) {
-    const msgs = await api.conversations.messages(id);
-    setState((s) => ({ messages: { ...s.messages, [id]: msgs } }));
+    try {
+      const msgs = await api.conversations.messages(id);
+      setState((s) => ({ messages: { ...s.messages, [id]: msgs } }));
+    } catch (e) {
+      toast(`Could not open this chat: ${errMsg(e)}`);
+      setState((s) => (s.currentId === id ? { currentId: null } : {}));
+      return;
+    }
   }
   const c = state.conversations.find((x) => x.id === id);
   if (c?.projectId) void api.projects.touch(c.projectId);
 }
 
 export function newChat(projectId: string | null = null) {
-  setState({ currentId: null, draftProjectId: projectId, changesOpen: false });
+  setState({ currentId: null, draftProjectId: projectId, draftMode: null, changesOpen: false, settingsOpen: false });
+}
+
+/** Opens a project folder in the file manager and says so when that fails (folder moved or deleted). */
+export async function revealProject(id: string) {
+  try {
+    const problem = await api.projects.reveal(id);
+    if (problem) toast(`Could not open the folder: ${problem}`);
+  } catch (e) {
+    toast(errMsg(e));
+  }
 }
 
 export async function refreshConversations() {
@@ -217,38 +252,129 @@ export async function addProject() {
   return p;
 }
 
-export async function send(text: string, attachments: string[], replaceFromMessageId?: string) {
+// ------------------------------------------------------- drafts and sending
+export const NEW_CHAT = 'new';
+export const draftKey = (s: Pick<State, 'currentId'>) => s.currentId ?? NEW_CHAT;
+
+export function setDraft(key: string, patch: Partial<Draft>) {
+  setState((s) => ({ drafts: { ...s.drafts, [key]: { ...(s.drafts[key] ?? EMPTY_DRAFT), ...patch } } }));
+}
+
+/** Adds files to a draft, at most as many as one message can carry. */
+export function addAttachments(key: string, paths: string[]) {
+  const all = [...new Set([...(state.drafts[key]?.attachments ?? []), ...paths])];
+  if (all.length > MAX_ATTACHMENTS) toast(`One message can carry up to ${MAX_ATTACHMENTS} files. The others were not attached.`);
+  setDraft(key, { attachments: all.slice(0, MAX_ATTACHMENTS) });
+}
+
+/** Nothing the user wrote gets lost: what could not be sent goes back into the message box. */
+function giveBack(key: string, unsent: Draft[]) {
+  if (unsent.every(isEmptyDraft)) return;
+  setState((s) => ({ drafts: { ...s.drafts, [key]: restoreIntoDraft(s.drafts[key], unsent) } }));
+}
+
+/** The permission mode the current chat uses. */
+export function useChatMode(): PermissionModeChoice {
+  return useStore((s) => {
+    const own = s.currentId ? s.conversations.find((c) => c.id === s.currentId)?.permissionMode : s.draftMode;
+    return own ?? s.settings?.permissionMode ?? 'default';
+  });
+}
+
+/** Changes the mode of this chat only; the default for new chats is in the settings. */
+export async function setChatMode(mode: PermissionModeChoice) {
+  const id = state.currentId;
+  if (!id) return setState({ draftMode: mode });
+  try {
+    const c = await api.conversations.update(id, { permissionMode: mode });
+    setState((s) => ({ conversations: s.conversations.map((x) => (x.id === id ? { ...x, permissionMode: c.permissionMode } : x)) }));
+  } catch (e) {
+    toast(errMsg(e));
+  }
+}
+
+/** Sends from the message box: right away, or after the running turn when Claude is still working. */
+export function submit(text: string, attachments: string[]) {
+  const id = state.currentId;
+  if (id && state.running[id]) {
+    setState((s) => ({ queue: { ...s.queue, [id]: [...(s.queue[id] ?? []), { text, attachments }] } }));
+    return;
+  }
+  void send(id, text, attachments);
+}
+
+export function unqueue(convId: string, index: number) {
+  const item = state.queue[convId]?.[index];
+  if (!item) return;
+  setState((s) => ({ queue: { ...s.queue, [convId]: (s.queue[convId] ?? []).filter((_, i) => i !== index) } }));
+  giveBack(convId, [item]);
+}
+
+export async function send(target: string | null, text: string, attachments: string[], replaceFromMessageId?: string) {
   const s = state;
   if (!s.settings) return;
-  let convId = s.currentId;
+  let convId = target;
+  let created = false;
   try {
     if (!convId) {
-      const c = await api.conversations.create(s.draftProjectId);
+      let c = await api.conversations.create(s.draftProjectId);
+      if (s.draftMode) c = await api.conversations.update(c.id, { permissionMode: s.draftMode });
       convId = c.id;
-      setState((st) => ({ conversations: [c, ...st.conversations], currentId: c.id, messages: { ...st.messages, [c.id]: [] } }));
+      created = true;
+      setState((st) => ({ conversations: [c, ...st.conversations], currentId: c.id, messages: { ...st.messages, [c.id]: [] }, draftMode: null }));
     }
-    const conv = state.conversations.find((c) => c.id === convId)!;
+    const id = convId;
+    const conv = state.conversations.find((c) => c.id === id)!;
+    setState((st) => ({ running: { ...st.running, [id]: true } }));
     const { userMessage } = await api.agent.send({
-      conversationId: convId,
+      conversationId: id,
       text,
       attachments,
       model: s.settings.model,
-      effort: s.settings.effort,
-      permissionMode: s.settings.permissionMode,
+      effort: effortFor(s.models, s.settings.model, s.settings.effort),
+      permissionMode: conv.permissionMode ?? s.settings.permissionMode,
       replaceFromMessageId,
     });
     setState((st) => {
-      let list = st.messages[convId!] ?? [];
+      // a turn that failed at once can have ended before this answer arrived
+      const all = st.messages[id] ?? [];
+      const ended = all.filter((m) => m.role === 'assistant' && m.createdAt >= userMessage.createdAt);
+      let list = all.filter((m) => !ended.includes(m));
       if (replaceFromMessageId) {
         const i = list.findIndex((m) => m.id === replaceFromMessageId);
         if (i >= 0) list = list.slice(0, i);
       }
-      return { messages: { ...st.messages, [convId!]: [...list, userMessage] } };
+      return { messages: { ...st.messages, [id]: [...list, userMessage, ...ended] } };
     });
     if (conv.title === 'New chat') void refreshConversations();
   } catch (e) {
     toast(errMsg(e));
+    if (convId) await syncRunning(convId);
+    if (created && convId) {
+      // the chat never started: go back to the start screen instead of leaving an empty "New chat"
+      const wasOpen = state.currentId === convId;
+      await deleteConversation(convId).catch(() => undefined);
+      if (wasOpen) setState({ draftProjectId: s.draftProjectId, draftMode: s.draftMode });
+      giveBack(NEW_CHAT, [{ text, attachments }]);
+    } else {
+      // a failed retry changed nothing: its text is still there as the message itself
+      const original = state.messages[convId ?? '']?.find((m) => m.id === replaceFromMessageId);
+      if (!original || textOf(original) !== text) giveBack(convId ?? NEW_CHAT, [{ text, attachments }]);
+    }
   }
+}
+
+export const textOf = (m: ChatMessage) => m.blocks.map((b) => (b.type === 'text' ? b.text : '')).join('');
+
+/** Sends an edited message again; it replaces the old one and everything after it. */
+export function resend(m: ChatMessage, text: string = textOf(m)) {
+  void send(m.conversationId, text, (m.attachments ?? []).map((a) => a.path), m.id);
+}
+
+/** After a failed send: is Claude working in this chat or not? The main process knows. */
+async function syncRunning(convId: string) {
+  const turns = await api.agent.live().catch(() => []);
+  setState((s) => ({ running: { ...s.running, [convId]: turns.some((t) => t.conversationId === convId) } }));
 }
 
 export async function stop(convId: string) {
@@ -264,18 +390,17 @@ function onAgentEvent(e: AgentEvent) {
       }));
       return;
     case 'block-snapshot':
-      setState((s) => ({ live: { ...s.live, [e.conversationId]: { messageId: e.messageId, blocks: e.blocks } } }));
-      return;
-    case 'text':
-    case 'thinking':
-    case 'status':
+      setState((s) => ({ live: { ...s.live, [e.conversationId]: { messageId: e.messageId, blocks: applyBlocks(s.live[e.conversationId]?.blocks ?? [], e.from, e.blocks) } } }));
       return;
     case 'mode-changed':
-      setState((s) => (s.settings ? { settings: { ...s.settings, permissionMode: e.mode } } : {}));
+      setState((s) => ({ conversations: s.conversations.map((c) => (c.id === e.conversationId ? { ...c, permissionMode: e.mode } : c)) }));
       return;
     case 'trust-changed':
       void refreshTrust(e.projectId);
       setState((s) => ({ configVersion: s.configVersion + 1, inspect: {} }));
+      return;
+    case 'open-conversation':
+      if (state.conversations.some((c) => c.id === e.conversationId)) void openConversation(e.conversationId);
       return;
     case 'diagnostic':
       setState((s) => ({ diagnostics: [...s.diagnostics.slice(-299), e.entry] }));
@@ -298,8 +423,18 @@ function onAgentEvent(e: AgentEvent) {
           permissions: s.permissions.filter((p) => p.conversationId !== e.conversationId),
         };
       });
+      continueQueue(e.conversationId, !!e.message.error);
       return;
   }
+}
+
+/** Sends the next waiting message, or hands all of them back when the turn failed or was stopped. */
+function continueQueue(convId: string, failed: boolean) {
+  const waiting = state.queue[convId] ?? [];
+  if (!waiting.length) return;
+  setState((s) => ({ queue: { ...s.queue, [convId]: failed ? undefined : waiting.slice(1) } }));
+  if (failed) giveBack(convId, waiting);
+  else void send(convId, waiting[0].text, waiting[0].attachments);
 }
 
 export async function answerPermission(requestId: string, decision: PermissionAnswer['decision'], extra: Omit<PermissionAnswer, 'requestId' | 'decision'> = {}) {
@@ -347,11 +482,15 @@ export async function renameConversation(id: string, title: string) {
 export async function deleteConversation(id: string) {
   await api.conversations.remove(id);
   setState((s) => {
-    const messages = { ...s.messages };
-    delete messages[id];
+    const without = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).filter(([k]) => k !== id)) as Record<string, T>;
     return {
       conversations: s.conversations.filter((c) => c.id !== id),
-      messages,
+      messages: without(s.messages),
+      drafts: without(s.drafts),
+      queue: without(s.queue),
+      running: without(s.running),
+      live: without(s.live),
+      permissions: s.permissions.filter((p) => p.conversationId !== id),
       currentId: s.currentId === id ? null : s.currentId,
     };
   });

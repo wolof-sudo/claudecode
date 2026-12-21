@@ -25,8 +25,10 @@ import {
 import { useEffect, useState } from 'react';
 import type { AppInfo, Policy, Project, Theme } from '../../shared/types';
 import { api } from '../api';
-import { askConfirm, errMsg, refreshAuth, refreshProjects, setState, toast, updateSettings, useStore } from '../store';
+import { askConfirm, errMsg, refreshAuth, refreshProjects, setState, toast, updateSettings, revealProject, useStore } from '../store';
+import { effortFor } from '../lib/composer';
 import { useModelControls } from './Header';
+import { Mascot } from './mascot/Mascot';
 import { MascotEmpty } from './mascot/MascotParts';
 import { Button, Dialog, Dropdown, IconButton, Kbd, Segmented, Spinner, StatusDot, Toggle, cx } from './ui';
 import { EXTENSION_TITLES, ExtensionSection, isExtensionSection, type ExtensionSectionId } from './extensions/ExtensionSection';
@@ -74,7 +76,7 @@ const GROUPS: { label: string; items: [SectionId, string, LucideIcon][] }[] = [
 ];
 
 const TITLES: Record<SectionId, [string, string?]> = {
-  general: ['General', 'How messages are sent and how coding chats start.'],
+  general: ['General', 'How messages are sent, how coding chats start and when Atelier speaks up.'],
   appearance: ['Appearance', 'Atelier follows your Windows theme unless you pick one here.'],
   shortcuts: ['Keyboard shortcuts', 'Everything you can do without the mouse.'],
   account: ['Account & Authentication', 'Atelier runs the official Claude Code agent that ships with the Claude Agent SDK. It never asks for your password and never reads your tokens.'],
@@ -221,8 +223,8 @@ function AccountSection() {
       ) : (
         <div className="mt-5">
           <p className="text-sm leading-relaxed text-muted">
-            Uses an API key from the Anthropic Console. Usage is billed to that Console account, not to a Claude subscription. The key is stored encrypted and only passed to the
-            local Claude Code process.
+            Uses an API key from the Anthropic Console. Usage is billed to that Console account, not to a Claude subscription. The key is stored encrypted and never
+            leaves Atelier: Claude Code and the commands it runs only see a temporary token.
           </p>
           <form
             className="mt-4 flex gap-2"
@@ -298,7 +300,7 @@ function ProjectsSection() {
                 <div className="truncate text-sm font-medium">{p.name}</div>
                 <div className="truncate font-mono text-2xs text-faint">{p.path}</div>
               </button>
-              <IconButton label="Show in Explorer" size="sm" onClick={() => api.projects.reveal(p.id)}>
+              <IconButton label="Show in Explorer" size="sm" onClick={() => void revealProject(p.id)}>
                 <FolderOpen size={14} />
               </IconButton>
               <IconButton
@@ -413,6 +415,8 @@ const SHORTCUTS: [string, string[][]][] = [
   ['Search chats, projects and commands', [['Ctrl', 'K'], ['Ctrl', 'Shift', 'P']]],
   ['Show or hide the sidebar', [['Ctrl', 'B']]],
   ['Open settings', [['Ctrl', ',']]],
+  ['Run a command, skill or plugin command', [['/']]],
+  ['Mention a project file', [['@']]],
   ['Stop Claude', [['Esc']]],
   ['Allow a permission request', [['Enter']]],
   ['Deny a permission request', [['Esc']]],
@@ -491,7 +495,7 @@ export function SettingsModal() {
                 <Row title="Send with Enter" desc="When off, Ctrl+Enter sends and Enter starts a new line.">
                   <Toggle label="Send with Enter" checked={settings.sendWithEnter} onChange={(v) => updateSettings({ sendWithEnter: v })} />
                 </Row>
-                <Row title="Default mode for coding chats" desc="You can also switch this in the message box of a project chat.">
+                <Row title="Default mode for coding chats" desc="For new chats. The message box changes it for one chat only.">
                   <Dropdown
                     label="Permission mode"
                     align="right"
@@ -504,6 +508,9 @@ export function SettingsModal() {
                     ]}
                     onChange={(v) => updateSettings({ permissionMode: v })}
                   />
+                </Row>
+                <Row title="Desktop notifications" desc="When Claude finishes or needs your answer while Atelier is in the background.">
+                  <Toggle label="Desktop notifications" checked={settings.notifications} onChange={(v) => updateSettings({ notifications: v })} />
                 </Row>
               </Group>
             )}
@@ -563,7 +570,7 @@ export function SettingsModal() {
                         : 'The selected model does not report adjustable effort levels.'
                     }
                   >
-                    {effortSupported && <Dropdown label="Effort" align="right" variant="field" value={settings.effort} options={effortOptions} onChange={(v) => updateSettings({ effort: v })} />}
+                    {effortSupported && <Dropdown label="Effort" align="right" variant="field" value={effortFor(models, settings.model, settings.effort)} options={effortOptions} onChange={(v) => updateSettings({ effort: v })} />}
                   </Row>
                 </Group>
                 {models.length > 0 && (
@@ -600,7 +607,7 @@ export function SettingsModal() {
                   <Row title="Web access" desc="Fetching pages and searching the web">
                     <Segmented size="sm" label="Web access" value={pol.network} options={POLICY_OPTS} onChange={(v) => setPol('network', v)} />
                   </Row>
-                  <Row title="Everything else" desc="Reading outside the project, MCP tools, approving plans">
+                  <Row title="Everything else" desc="Reading outside the project and MCP tools. Plans and questions always ask.">
                     <Segmented size="sm" label="Everything else" value={pol.other} options={POLICY_OPTS} onChange={(v) => setPol('other', v)} />
                   </Row>
                 </Group>
@@ -629,11 +636,7 @@ export function SettingsModal() {
             {section === 'about' && (
               <>
                 <div className="mb-6 flex items-center gap-3">
-                  <svg width="40" height="40" viewBox="0 0 20 20" aria-hidden>
-                    <rect x="1" y="1" width="18" height="18" rx="5" fill="var(--accent)" />
-                    <path d="M6 6.5 9.5 10 6 13.5" fill="none" stroke="var(--accent-fg)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                    <path d="M11 13.5h3.5" stroke="var(--accent-fg)" strokeWidth="1.6" strokeLinecap="round" />
-                  </svg>
+                  <Mascot size={44} interactive />
                   <div>
                     <div className="font-display text-lg font-semibold tracking-[-0.01em]">Atelier</div>
                     <div className="text-xs text-muted">Version {info?.version ?? '…'}</div>

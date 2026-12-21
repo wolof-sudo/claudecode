@@ -27,6 +27,7 @@ export const settingsPatch = z
     policies: z.object({ fileEdits: policy, terminal: policy, network: policy, other: policy }),
     authMode: z.enum(['subscription', 'apiKey']),
     sidebarCollapsed: z.boolean(),
+    notifications: z.boolean(),
   })
   .partial()
   .strict();
@@ -41,6 +42,19 @@ export const sendPayload = z
     permissionMode: permMode,
     replaceFromMessageId: id.optional(),
   })
+  .strict();
+
+/** An image or file pasted from the clipboard that has no path on disk (e.g. a screenshot). */
+export const pastedFile = z
+  .object({
+    name: z.string().min(1).max(255),
+    data: z.instanceof(Uint8Array).refine((d) => d.byteLength > 0 && d.byteLength <= 50 * 1024 * 1024, 'must be 1 byte to 50 MB'),
+  })
+  .strict();
+
+export const conversationPatch = z
+  .object({ title: z.string().min(1).max(200), starred: z.boolean(), permissionMode: permMode.nullable() })
+  .partial()
   .strict();
 
 export const permissionAnswer = z

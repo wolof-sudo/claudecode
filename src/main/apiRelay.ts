@@ -35,8 +35,14 @@ export class ApiRelay {
   /** Starts once; resolves with the base URL Claude Code should use. */
   start(): Promise<string> {
     this.starting ??= new Promise((resolve, reject) => {
-      const srv = http.createServer((req, res) => void this.handle(req, res));
-      srv.on('error', reject);
+      const srv = http.createServer((req, res) => {
+        // e.g. Claude Code is stopped while it still sends its request
+        this.handle(req, res).catch(() => res.destroy());
+      });
+      srv.on('error', (e) => {
+        this.starting = null; // the next call tries again instead of failing until Atelier restarts
+        reject(e);
+      });
       srv.listen(0, '127.0.0.1', () => {
         this.server = srv;
         resolve(`http://127.0.0.1:${(srv.address() as AddressInfo).port}`);

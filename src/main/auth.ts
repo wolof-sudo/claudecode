@@ -57,13 +57,13 @@ export class Auth {
     }
   }
 
-  /** Environment for every Claude Code child process. Main process only. */
   /** Stops the local API relay (app quit). */
   close() {
     this.relay?.close();
     this.relay = null;
   }
 
+  /** Environment for every Claude Code child process. Main process only. */
   async childEnv(): Promise<Record<string, string>> {
     const env = sanitizeChildEnv(process.env);
     env.CLAUDE_AGENT_SDK_CLIENT_APP = `atelier/${this.appVersion}`;
