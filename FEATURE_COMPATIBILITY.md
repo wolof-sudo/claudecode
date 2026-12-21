@@ -14,7 +14,7 @@ Atelier 0.1 · Claude Agent SDK 0.3.353 · Claude Code 2.1.353 (bundled) · chec
 
 "Tested" names the test that proves it: `F:` = `tests/features.e2e.ts`, `A:` = `tests/agent.e2e.ts`, `S:` = `tests/audit.e2e.ts`, `U:` = `tests/ui.e2e.mjs`, `unit` = `tests/unit/*`.
 
-**Windows:** every integration test also runs on `windows-latest` in CI (`.github/workflows/build.yml`). The status below is based on Linux runs in the development sandbox. Whether the Windows CI run passed is stated in `IMPLEMENTATION_REPORT.md`; nothing here claims Windows compatibility from Linux results alone.
+**Windows:** the unit, agent, feature and audit suites also run on GitHub's `windows-latest` runner (`.github/workflows/build.yml`). On 2026-12-21 all of them passed there with the real Windows Claude Code binary (audit: same two known findings). Not covered on Windows: the UI test, a physical PC, PowerShell as the shell, `cmd /c npx` MCP servers. Details in `IMPLEMENTATION_REPORT.md`.
 
 The model is mocked in all tests. That proves Atelier ↔ SDK ↔ Claude Code wiring, not model quality.
 

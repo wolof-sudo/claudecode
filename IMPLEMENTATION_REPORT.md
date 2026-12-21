@@ -43,19 +43,21 @@ Changes to existing components were kept small (navigation entries, one line eac
 | `npm run lint` | eslint (bugs, not style) | – | pass | pass | – |
 | `npm run test:unit` | 72 tests: paths, links/junctions, Windows names and paths, front matter, trust fingerprint, env, MCP/plugin parsing, IPC schemas, hooks editing | file system only (real temp dirs) | 72/72 | pass | 72/72 |
 | `npm run build` | typecheck + production build | – | pass | pass | pass |
-| `npm run test:agent` | 24 checks, existing suite | model only | 24/24 | pass | see below |
-| `npm run test:features` | 31 checks, new: trust, slash, skills, agents, MCP connect/fail/tool call, hooks, questions, plan, rewind, parallel chats, restart, plugins | model only | 31/31 | pass | see below |
-| `npm run test:audit` | 13 security checks from the audit | model only | 11/13 (C, D known open) | 11/13 | see below |
-| `npm run test:ui` | 15 UI checks over DevTools | model only | 15/15 | pass | – |
+| `npm run test:agent` | 24 checks, existing suite | model only | 24/24 | 24/24 | 24/24 |
+| `npm run test:features` | 31 checks, new: trust, slash, skills, agents, MCP connect/fail/tool call, hooks, questions, plan, rewind, parallel chats, restart, plugins | model only | 31/31 | 31/31 | 31/31 |
+| `npm run test:audit` | 13 security checks from the audit | model only | 11/13 (C, D known open) | 11/13 | 11/13 (same two) |
+| `npm run test:ui` | 15 UI checks over DevTools | model only | 15/15 | 15/15 | not run (Linux/Xvfb harness) |
+| packaged smoke test | installer build, launch, one agent turn | model only | – | – | pass |
 
 "Model only" means: the Anthropic API is replaced by `tests/mock-anthropic.mjs`. The Agent SDK and the Claude Code binary are real.
 
 ### Windows
 
-The Windows CI job runs unit tests, build, all three e2e suites, the installer build and the packaged-app smoke test on `windows-latest`. Status at the time of writing:
+The Windows CI job (`windows-latest`, run 50701050291 on commit 23c7050, 2026-12-21) ran unit tests, build, all three e2e suites against the real Windows Claude Code binary, the NSIS installer build and the packaged-app smoke test. **All passed** (audit: the same two known findings C and D as on Linux).
 
-- Unit tests and build: **pass on Windows**.
-- E2E suites: the first two runs failed before any test ran (Electron was not downloaded; then Electron crashed on start with `0x80000003` in the stripped test environment). A fix (Windows variables kept, AppData folders created) is pushed; the result of that run is reported in the thread and should be added here.
+Getting there found one real Windows bug: when a project path is an 8.3 short name (`C:\Users\RUNNER~1\…`), Claude Code treated edits inside the project as outside it and asked for permission even in auto-accept mode. Projects are now stored under their real long path (`realpathSync.native`).
+
+Still not covered on Windows: the UI test (its harness needs Xvfb), a physical Windows PC (only GitHub's runner), PowerShell as Claude Code's shell (the runner uses Git Bash), and MCP servers started through `cmd /c npx`.
 
 No claim of Windows compatibility is made beyond what the Windows CI job shows.
 

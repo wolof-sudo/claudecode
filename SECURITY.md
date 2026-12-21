@@ -60,4 +60,4 @@ Known limit: a session that is already running keeps the configuration it starte
 | Files deleted by shell commands are not shown as changes and not restored by "Restore files" (audit D) | open; Claude Code limitation for rewind |
 | Running session keeps old config after revoke | by design, applies next message |
 | MCP OAuth flow | not verified (needs a real OAuth server) |
-| Windows | covered by CI; see IMPLEMENTATION_REPORT.md for the latest result |
+| Windows | unit, agent, feature and audit suites pass on GitHub's Windows runner; no test on a physical PC |
