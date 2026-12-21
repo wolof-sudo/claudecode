@@ -565,17 +565,6 @@ export function StatusDot({ tone, pulse, className }: { tone: 'good' | 'bad' | '
   );
 }
 
-/** Atelier's mark: a drafting square with a cursor stroke. */
-export function Logo({ size = 18 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 20 20" aria-hidden className="shrink-0">
-      <rect x="1" y="1" width="18" height="18" rx="5" fill="var(--accent)" />
-      <path d="M6 6.5 9.5 10 6 13.5" fill="none" stroke="var(--accent-fg)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M11 13.5h3.5" stroke="var(--accent-fg)" strokeWidth="1.8" strokeLinecap="round" />
-    </svg>
-  );
-}
-
 /* ----------------------------------------------------------------- tooltip
    One global layer: any element with data-tip gets a tooltip. The first one
    waits 600 ms, neighbours within 300 ms open instantly. */

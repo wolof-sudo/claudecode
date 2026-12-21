@@ -103,7 +103,7 @@ export function PluginsSection() {
 
       {cat && tab === 'installed' && (
         <div className="space-y-2">
-          {installed.length === 0 && <Empty>No plugins installed yet. Find some under Discover.</Empty>}
+          {installed.length === 0 && <Empty mascot="curious">No plugins installed yet. Find some under Discover.</Empty>}
           {installed.map((p) => (
             <PluginRow
               key={`${p.id}-${p.scope}`}

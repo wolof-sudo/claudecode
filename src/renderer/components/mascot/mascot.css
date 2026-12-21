@@ -1,0 +1,356 @@
+/* =====================================================================
+   Klötzli, Atelier's mascot
+   ---------------------------------------------------------------------
+   One warm solid colour, the same in light and dark: "Atelier ochre".
+   It holds at least 3:1 against every Atelier surface (chrome, bg, panel,
+   overlay) in both themes, so the figure reads at 16 px. The face is cut
+   out of the body, so whatever is behind it shows through the eyes.
+
+   Motion vocabulary (shared timings, so every state feels like the same
+   creature): enter 240 ms, reactions 420-900 ms one-shot, idle loops
+   2.8-6 s. Loops run only while a state is meaningful (thinking, working,
+   waiting, asleep on a big empty state), pause while the window is hidden
+   and switch off entirely under prefers-reduced-motion.
+
+   Parts are moved with the individual translate/rotate/scale properties so
+   they compose with the pose baked into the SVG's transform attributes.
+   ===================================================================== */
+
+:root {
+  --mascot: #b8752a;
+  --mascot-enter: 240ms;
+  --mascot-react: 420ms;
+}
+
+.mascot {
+  display: inline-block;
+  flex-shrink: 0;
+  line-height: 0;
+  color: var(--mascot);
+  vertical-align: middle;
+  animation: m-enter var(--mascot-enter) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+.mascot > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  color: inherit;
+}
+.mascot[data-interactive] {
+  cursor: default;
+}
+/* transform-origin also re-centres a transform attribute, so posed parts
+   (legs rotated in the working and celebrating art) are left alone */
+.mascot .m-anim,
+.mascot .m-leg-l:not([transform]),
+.mascot .m-leg-r:not([transform]),
+.mascot .m-fx > * {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+.mascot .m-fx > * {
+  transform-origin: 50% 50%;
+}
+/* eyelids: collapsed in the file; CSS takes them over to blink */
+.mascot .m-lids rect {
+  transform: none;
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  scale: 1 0;
+}
+
+@keyframes m-enter {
+  from {
+    opacity: 0.4;
+    scale: 0.92;
+  }
+}
+
+/* ------------------------------------------------------------ reactions */
+@keyframes m-hop {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  35% {
+    translate: 0 -4px;
+  }
+  60% {
+    translate: 0 0.6px;
+  }
+}
+@keyframes m-blink {
+  0%,
+  100% {
+    scale: 1 0;
+  }
+  50% {
+    scale: 1 1;
+  }
+}
+@keyframes m-blink-idle {
+  0%,
+  93%,
+  100% {
+    scale: 1 0;
+  }
+  95.5% {
+    scale: 1 1;
+  }
+}
+.mascot[data-interactive]:hover .m-anim,
+.mascot-host:hover .mascot[data-interactive] .m-anim {
+  animation: m-hop var(--mascot-react) var(--ease-move, ease-in-out) 1;
+}
+.mascot[data-interactive]:hover .m-lids rect,
+.mascot-host:hover .mascot[data-interactive] .m-lids rect {
+  animation: m-blink 180ms ease-in-out 1 120ms;
+}
+
+/* --------------------------------------------------------------- states */
+/* default: big appearances (empty states) breathe slightly and blink now and then */
+@keyframes m-breathe {
+  0%,
+  100% {
+    scale: 1 1;
+  }
+  50% {
+    scale: 1.015 0.985;
+  }
+}
+.mascot[data-animated][data-size='large']:is([data-state='default'], [data-state='curious'], [data-state='waiting']) .m-lids rect {
+  animation: m-blink-idle 6.5s linear infinite 1.2s;
+}
+.mascot[data-animated][data-size='large'][data-state='default'] .m-anim {
+  animation: m-breathe 4.8s var(--ease-move, ease-in-out) infinite;
+}
+
+/* thinking: weighs things up, slowly shifting its weight; thought bubbles rise */
+@keyframes m-sway {
+  0%,
+  100% {
+    rotate: -2deg;
+  }
+  50% {
+    rotate: 2deg;
+  }
+}
+@keyframes m-rise {
+  0% {
+    opacity: 0;
+    translate: -1px 2px;
+  }
+  30%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    translate: 1px -2px;
+  }
+}
+.mascot[data-animated][data-state='thinking'] .m-anim {
+  animation: m-sway 2.8s var(--ease-move, ease-in-out) infinite;
+}
+.mascot[data-animated][data-state='thinking'] .m-fx > * {
+  animation: m-rise 2.8s ease-in-out infinite;
+}
+.mascot[data-animated][data-state='thinking'] .m-fx-2 {
+  animation-delay: 0.5s;
+}
+
+/* working: a steady little bob, speed marks flicker */
+@keyframes m-bob {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 -1.4px;
+  }
+}
+@keyframes m-flick {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.mascot[data-animated][data-state='working'] .m-anim {
+  animation: m-bob 0.9s var(--ease-move, ease-in-out) infinite;
+}
+.mascot[data-animated][data-state='working'] .m-fx > * {
+  animation: m-flick 0.9s ease-in-out infinite;
+}
+.mascot[data-animated][data-state='working'] .m-fx-2 {
+  animation-delay: 0.45s;
+}
+
+/* waiting: taps its foot and looks at you */
+@keyframes m-tap {
+  0%,
+  40%,
+  100% {
+    translate: 0 0;
+  }
+  15% {
+    translate: 0 2.2px;
+  }
+}
+@keyframes m-dot {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+.mascot[data-animated][data-state='waiting'] .m-leg-r {
+  animation: m-tap 1.6s ease-in-out infinite;
+}
+.mascot[data-animated][data-state='waiting'] .m-fx > * {
+  animation: m-dot 1.6s ease-in-out infinite;
+}
+.mascot[data-animated][data-state='waiting'] .m-fx-2 {
+  animation-delay: 0.2s;
+}
+.mascot[data-animated][data-state='waiting'] .m-fx-3 {
+  animation-delay: 0.4s;
+}
+
+/* sleeping: slow breathing, z's drift up */
+@keyframes m-sleep {
+  0%,
+  100% {
+    scale: 1 1;
+  }
+  50% {
+    scale: 1.02 0.965;
+  }
+}
+@keyframes m-z {
+  0% {
+    opacity: 0;
+    translate: -1px 2px;
+  }
+  25%,
+  65% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    translate: 2px -3px;
+  }
+}
+.mascot[data-animated][data-state='sleeping'] .m-anim {
+  animation: m-sleep 4.5s var(--ease-move, ease-in-out) infinite;
+}
+.mascot[data-animated][data-state='sleeping'] .m-fx > * {
+  animation: m-z 4.5s ease-in-out infinite;
+}
+.mascot[data-animated][data-state='sleeping'] .m-fx-2 {
+  animation-delay: 1.1s;
+}
+
+/* error: a short puzzled shake, then it holds still next to the message */
+@keyframes m-shake {
+  0%,
+  100% {
+    rotate: 0deg;
+  }
+  20% {
+    rotate: -4deg;
+  }
+  45% {
+    rotate: 3deg;
+  }
+  70% {
+    rotate: -1.5deg;
+  }
+}
+.mascot[data-animated][data-state='error'] .m-anim {
+  animation: m-shake 560ms var(--ease-move, ease-in-out) 1 120ms;
+}
+
+/* happy: one hop */
+.mascot[data-animated][data-state='happy'] .m-anim {
+  animation: m-hop var(--mascot-react) var(--ease-move, ease-in-out) 1 80ms;
+}
+
+/* celebrating: two hops, the marks pop out once */
+@keyframes m-pop {
+  0% {
+    opacity: 0;
+    scale: 0.3;
+  }
+  60% {
+    opacity: 1;
+    scale: 1.15;
+  }
+  100% {
+    opacity: 1;
+    scale: 1;
+  }
+}
+.mascot[data-animated][data-state='celebrating'] .m-anim {
+  animation: m-hop var(--mascot-react) var(--ease-move, ease-in-out) 2 80ms;
+}
+.mascot[data-animated][data-state='celebrating'] .m-fx > * {
+  animation: m-pop 360ms var(--ease-out, ease-out) both 160ms;
+}
+.mascot[data-animated][data-state='celebrating'] .m-fx-2 {
+  animation-delay: 240ms;
+}
+.mascot[data-animated][data-state='celebrating'] .m-fx-3 {
+  animation-delay: 320ms;
+}
+
+/* curious: leans in once */
+@keyframes m-lean {
+  0% {
+    rotate: -3deg;
+  }
+  60% {
+    rotate: 1.5deg;
+  }
+  100% {
+    rotate: 0deg;
+  }
+}
+.mascot[data-animated][data-state='curious'] .m-anim {
+  animation: m-lean 600ms var(--ease-out, ease-out) 1;
+}
+
+/* ------------------------------------------------------- small helpers */
+/* boot screen: invisible for the first moment, so a fast start shows nothing */
+@keyframes m-boot {
+  from {
+    opacity: 0;
+  }
+}
+.mascot.mascot-boot {
+  animation: m-boot 500ms var(--ease-out, ease-out) 350ms both;
+}
+
+/* a quiet caption that fades in beside the mascot (tips, status words) */
+.mascot-caption {
+  animation: fade 200ms var(--ease-out, ease-out) both;
+}
+
+/* ------------------------------------------------- pause and opt out */
+:root[data-app-hidden] .mascot,
+:root[data-app-hidden] .mascot * {
+  animation-play-state: paused !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mascot,
+  .mascot *,
+  .mascot-caption {
+    animation: none !important;
+    transition: none !important;
+  }
+}

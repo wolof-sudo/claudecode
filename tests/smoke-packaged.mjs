@@ -60,8 +60,8 @@ async function connect() {
 
 try {
   const evaluate = await connect();
-  for (let i = 0; i < 60 && !(await evaluate('document.body.innerText.includes("Just chat")')); i++) await sleep(500);
-  check('packaged app renders', await evaluate('document.body.innerText.includes("Just chat")'));
+  for (let i = 0; i < 60 && !(await evaluate('document.body?.innerText.includes("Just chat") === true')); i++) await sleep(500);
+  check('packaged app renders', await evaluate('document.body?.innerText.includes("Just chat") === true'));
   const st = await evaluate('window.atelier.auth.status()');
   check('bundled Claude Code runs from app.asar.unpacked', !!st.cliVersion, `version ${st.cliVersion} ${st.error ?? ''}`);
   await evaluate(`window.atelier.settings.set({ authMode: 'apiKey' })`);

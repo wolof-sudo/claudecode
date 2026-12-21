@@ -27,6 +27,7 @@ import type { AppInfo, Policy, Project, Theme } from '../../shared/types';
 import { api } from '../api';
 import { askConfirm, errMsg, refreshAuth, refreshProjects, setState, toast, updateSettings, useStore } from '../store';
 import { useModelControls } from './Header';
+import { MascotEmpty } from './mascot/MascotParts';
 import { Button, Dialog, Dropdown, IconButton, Kbd, Segmented, Spinner, StatusDot, Toggle, cx } from './ui';
 import { EXTENSION_TITLES, ExtensionSection, isExtensionSection, type ExtensionSectionId } from './extensions/ExtensionSection';
 import { TrustPanel } from './extensions/TrustPanel';
@@ -284,9 +285,10 @@ function ProjectsSection() {
   return (
     <div>
       {projects.length === 0 ? (
-        <div className="rounded-lg px-6 py-10 text-center shadow-[0_0_0_1px_var(--line-strong)]">
-          <FolderGit2 size={20} className="mx-auto text-faint" />
-          <p className="mt-2 text-sm text-muted">No projects yet. Open a folder from the sidebar to start coding with Claude.</p>
+        <div className="rounded-lg shadow-[0_0_0_1px_var(--line-strong)]">
+          <MascotEmpty state="curious" title="No projects yet.">
+            Open a folder from the sidebar to start coding with Claude.
+          </MascotEmpty>
         </div>
       ) : (
         <div className="rounded-lg shadow-[0_0_0_1px_var(--line-strong)]">

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" color="#B8752A" fill="currentColor" data-state="waiting">
+<title>Atelier mascot, waiting</title>
+<g class="m-anim">
+<g class="m-fig">
+<g class="m-legs"><path class="m-leg-l" d="M24 44H26.4A1.5 1.5 0 0 1 27.9 45.5V54.3A2.7 2.7 0 0 1 25.2 57A2.7 2.7 0 0 1 22.5 54.3V45.5A1.5 1.5 0 0 1 24 44ZM24.8 52.5H31A2.3 2.3 0 0 1 33.3 54.8A2.3 2.3 0 0 1 31 57.1H24.8A2.3 2.3 0 0 1 22.5 54.8A2.3 2.3 0 0 1 24.8 52.5Z"/><path class="m-leg-r" d="M37 41.8H39.4A1.5 1.5 0 0 1 40.9 43.3V52.1A2.7 2.7 0 0 1 38.2 54.8A2.7 2.7 0 0 1 35.5 52.1V43.3A1.5 1.5 0 0 1 37 41.8ZM37.8 50.3H44A2.3 2.3 0 0 1 46.3 52.6A2.3 2.3 0 0 1 44 54.9H37.8A2.3 2.3 0 0 1 35.5 52.6A2.3 2.3 0 0 1 37.8 50.3Z"/></g>
+<g class="m-top">
+<path class="m-beret" d="M16.5 11.4H33.5A6.5 6.5 0 0 1 40 17.9A2.2 2.2 0 0 1 37.8 18.8H13.2A2.2 2.2 0 0 1 11 16.6A5.5 5.5 0 0 1 16.5 11.4ZM25.85 11.52L26.85 8.02A1.4 1.4 0 0 1 29.55 8.78L28.55 12.28A1.4 1.4 0 0 1 25.85 11.52Z" transform="rotate(-9 26 15.4)"/>
+<path class="m-body" fill-rule="evenodd" d="M20 21H37A13 13 0 0 1 50 34V39A9 9 0 0 1 41 48H23A9 9 0 0 1 14 39V27A6 6 0 0 1 20 21ZM28.8 28.8A2.1 2.1 0 0 1 30.9 30.9V35.1A2.1 2.1 0 0 1 28.8 37.2A2.1 2.1 0 0 1 26.7 35.1V30.9A2.1 2.1 0 0 1 28.8 28.8ZM39.3 28.8A2.1 2.1 0 0 1 41.4 30.9V35.1A2.1 2.1 0 0 1 39.3 37.2A2.1 2.1 0 0 1 37.2 35.1V30.9A2.1 2.1 0 0 1 39.3 28.8Z"/>
+<g class="m-lids"><rect x="25.8" y="28.2" width="6" height="9.6" transform="scale(1 0)"/><rect x="36.3" y="28.2" width="6" height="9.6" transform="scale(1 0)"/></g>
+</g>
+<g class="m-fx"><circle class="m-fx-1" cx="54.4" cy="27" r="1.25"/><circle class="m-fx-2" cx="58" cy="27" r="1.25"/><circle class="m-fx-3" cx="61.6" cy="27" r="1.25"/></g>
+</g>
+</g>
+</svg>
