@@ -219,9 +219,11 @@ export interface AppInfo {
 
 export interface TrustState {
   /** none: the project has no executable Claude Code configuration */
-  status: 'none' | 'trusted' | 'untrusted' | 'changed';
+  status: 'none' | 'trusted' | 'untrusted' | 'changed' | 'incomplete';
   hash: string | null;
   trustedAt: number | null;
+  /** status 'incomplete': what could not be checked (the project cannot be trusted until fixed) */
+  incomplete?: string[];
 }
 
 export interface TrustReview {
@@ -239,6 +241,8 @@ export interface TrustReview {
   commands: string[];
   warnings: string[];
   truncated: boolean;
+  /** non-empty: the check could not cover everything, trusting is refused */
+  incomplete: string[];
 }
 
 // -------------------------------------------------------- extensions

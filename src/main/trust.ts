@@ -8,85 +8,185 @@
 //
 // The fingerprint covers `.mcp.json` and every file below `.claude/` (skills,
 // agents and commands can carry hooks and shell snippets too), except CLAUDE.md
-// files, which are instructions rather than code. Links are not followed: the
-// link target text is hashed and reported, so a link cannot swap content in
-// unnoticed.
-import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, statSync } from 'node:fs';
+// files, which are instructions rather than code.
+//
+// Links: Claude Code follows them, so the fingerprint does too. The link itself
+// (its target text) and the content it points to are both hashed, so changing
+// the target file, re-pointing the link, or swapping a file for a link all
+// change the hash. Broken links and link cycles hash as a fixed marker (if the
+// target appears later, the hash changes). Content outside the project is
+// hashed as well and flagged in the review.
+//
+// Fail closed: if anything cannot be read (permission denied, special files,
+// too many files, too many bytes), the fingerprint is marked incomplete and the
+// project can never be trusted in that state. A partial check is never treated
+// as a complete one.
+//
+// Not covered (documented in SECURITY.md): files elsewhere in the repository
+// that a configured hook or server runs (e.g. `node scripts/hook.js`), and
+// `.claude/worktrees`, `node_modules`, `.git` below `.claude/`.
+import { createHash, type Hash } from 'node:crypto';
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { TrustReview, TrustState } from '../shared/types.js';
 import { parseFrontMatter, readJson } from './claudeConfig.js';
 
-const MAX_FILES = 3000;
-const MAX_HASH_BYTES = 8 * 1024 * 1024;
+export const MAX_FILES = 3000;
+export const MAX_TOTAL_BYTES = 256 * 1024 * 1024;
 const SKIP_DIRS = new Set(['worktrees', 'node_modules', '.git']);
+const INSTRUCTIONS = /^claude(\.local)?\.md$/i;
 
 export interface ConfigFingerprint {
   /** relative paths (forward slashes) of everything that was hashed */
   files: string[];
   /** links found inside .claude/ (relative path → link target) */
   links: Record<string, string>;
+  /** links whose real target lies outside the project folder */
+  outside: string[];
   /** null when the project has no executable Claude Code configuration */
   hash: string | null;
+  /** the file limit was hit (then `incomplete` is non-empty too) */
   truncated: boolean;
+  /** why the check could not cover everything; non-empty = can never be trusted */
+  incomplete: string[];
 }
 
-export function fingerprintProject(root: string): ConfigFingerprint {
+function hashFile(h: Hash, abs: string, budget: { bytes: number }): boolean {
+  const fd = openSync(abs, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(1024 * 1024);
+    for (;;) {
+      const n = readSync(fd, buf, 0, buf.length, null);
+      if (n <= 0) return true;
+      budget.bytes -= n;
+      if (budget.bytes < 0) return false;
+      h.update(buf.subarray(0, n));
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function fingerprintProject(root: string, maxFiles = MAX_FILES): ConfigFingerprint {
   const h = createHash('sha256');
   const files: string[] = [];
   const links: Record<string, string> = {};
+  const outside: string[] = [];
+  const incomplete: string[] = [];
+  const budget = { bytes: MAX_TOTAL_BYTES };
   let truncated = false;
-
-  const add = (rel: string, abs: string) => {
-    if (files.length >= MAX_FILES) {
+  let rootReal = path.resolve(root);
+  try {
+    rootReal = realpathSync.native(root);
+  } catch {
+    /* project folder gone: nothing to hash below */
+  }
+  const inside = (real: string) => {
+    const r = path.relative(rootReal, real);
+    return r === '' || (!r.startsWith('..') && !path.isAbsolute(r));
+  };
+  const fail = (rel: string, why: string) => {
+    incomplete.push(`${rel}: ${why}`);
+    h.update(`X\0${rel}\0${why}\0`);
+  };
+  const count = (rel: string) => {
+    if (files.length >= maxFiles) {
+      if (!truncated) fail(rel, `more than ${maxFiles} files`);
       truncated = true;
-      return;
+      return false;
     }
+    files.push(rel);
+    return true;
+  };
+
+  /** hashes `abs` (already resolved through links) as `rel`; `seen` holds real paths of folders on the current path */
+  const visit = (rel: string, abs: string, seen: Set<string>, top: boolean) => {
+    if (truncated) return;
     let st;
     try {
       st = lstatSync(abs);
-    } catch {
-      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' && top) return; // .mcp.json / .claude simply not there
+      if (code === 'ENOENT') return fail(rel, 'vanished while checking');
+      return fail(rel, `cannot be read (${code ?? 'error'})`);
     }
     if (st.isSymbolicLink()) {
       let target = '';
       try {
         target = readlinkSync(abs);
-      } catch {
-        target = '<unreadable link>';
+      } catch (e) {
+        return fail(rel, `link cannot be read (${(e as NodeJS.ErrnoException).code ?? 'error'})`);
       }
       links[rel] = target;
-      files.push(rel);
+      if (!count(rel)) return;
       h.update(`L\0${rel}\0${target}\0`);
-      return;
+      let real: string;
+      try {
+        real = realpathSync.native(abs);
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        // a dangling link or a cycle: Claude Code cannot load anything through it
+        if (code === 'ENOENT' || code === 'ENOTDIR') return void h.update('broken\0');
+        if (code === 'ELOOP') return void h.update('loop\0');
+        return fail(rel, `link target cannot be read (${code ?? 'error'})`);
+      }
+      if (!inside(real)) outside.push(rel);
+      if (seen.has(real)) return void h.update('loop\0');
+      h.update('->\0');
+      return followed(rel, real, seen);
+    }
+    followed(rel, abs, seen, st);
+  };
+
+  const followed = (rel: string, abs: string, seen: Set<string>, lst?: ReturnType<typeof statSync>) => {
+    let st = lst;
+    if (!st) {
+      try {
+        st = statSync(abs);
+      } catch (e) {
+        return fail(rel, `cannot be read (${(e as NodeJS.ErrnoException).code ?? 'error'})`);
+      }
     }
     if (st.isDirectory()) {
-      if (SKIP_DIRS.has(path.basename(abs))) return;
-      let entries: string[] = [];
+      if (SKIP_DIRS.has(path.basename(rel))) return;
+      let real = abs;
       try {
-        entries = readdirSync(abs).sort();
+        real = realpathSync.native(abs);
       } catch {
-        return;
+        /* keep abs */
       }
-      for (const e of entries) add(`${rel}/${e}`, path.join(abs, e));
+      if (seen.has(real)) return void h.update(`D\0${rel}\0loop\0`);
+      let entries: string[];
+      try {
+        // CLAUDE.md files are instructions, not code: they never affect the hash
+        entries = readdirSync(abs)
+          .filter((e) => !INSTRUCTIONS.test(e))
+          .sort();
+      } catch (e) {
+        return fail(rel, `folder cannot be read (${(e as NodeJS.ErrnoException).code ?? 'error'})`);
+      }
+      h.update(`D\0${rel}\0${entries.length}\0`);
+      const next = new Set(seen).add(real);
+      for (const e of entries) visit(`${rel}/${e}`, path.join(abs, e), next, false);
       return;
     }
-    if (!st.isFile()) return;
-    if (/^claude(\.local)?\.md$/i.test(path.basename(abs))) return;
-    files.push(rel);
-    h.update(`F\0${rel}\0`);
+    if (!st.isFile()) return fail(rel, 'not a regular file or folder');
+    if (INSTRUCTIONS.test(path.basename(rel))) return;
+    if (!count(rel)) return;
+    h.update(`F\0${rel}\0${st.size}\0`);
     try {
-      if (st.size > MAX_HASH_BYTES) h.update(`size:${st.size}:mtime:${st.mtimeMs}`);
-      else h.update(readFileSync(abs));
-    } catch {
-      h.update('<unreadable>');
+      if (!hashFile(h, abs, budget)) return fail(rel, `configuration is larger than ${MAX_TOTAL_BYTES / 1024 / 1024} MB in total`);
+    } catch (e) {
+      return fail(rel, `cannot be read (${(e as NodeJS.ErrnoException).code ?? 'error'})`);
     }
     h.update('\0');
   };
 
-  add('.mcp.json', path.join(root, '.mcp.json'));
-  add('.claude', path.join(root, '.claude'));
-  return { files, links, hash: files.length ? h.digest('hex') : null, truncated };
+  visit('.mcp.json', path.join(root, '.mcp.json'), new Set(), true);
+  visit('.claude', path.join(root, '.claude'), new Set(), true);
+  const any = files.length > 0 || incomplete.length > 0;
+  return { files, links, outside, hash: any ? h.digest('hex') : null, truncated, incomplete };
 }
 
 export interface TrustKv {
@@ -112,6 +212,8 @@ export class TrustStore {
 
   state(projectPath: string, fp = fingerprintProject(projectPath)): TrustState {
     if (!fp.hash) return { status: 'none', hash: null, trustedAt: null };
+    // a configuration that could not be checked completely is never trusted
+    if (fp.incomplete.length) return { status: 'incomplete', hash: fp.hash, trustedAt: null, incomplete: fp.incomplete };
     const id = trustId(projectPath);
     // the audit patch stored trust under the raw path; accept that too
     const stored = this.kv.getKv(key(id)) ?? this.kv.getKv(key(projectPath));
@@ -163,7 +265,7 @@ export class TrustStore {
     const r = fn();
     if (wasTrusted) {
       const fp = fingerprintProject(projectPath);
-      if (fp.hash) this.grant(projectPath, fp.hash);
+      if (fp.hash && !fp.incomplete.length) this.grant(projectPath, fp.hash);
     }
     return r;
   }
@@ -188,6 +290,7 @@ export function reviewProject(root: string, fp = fingerprintProject(root)): Trus
     commands: [],
     warnings: [],
     truncated: fp.truncated,
+    incomplete: fp.incomplete,
   };
   const str = (v: unknown) => (typeof v === 'string' ? v : '');
   const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
@@ -289,21 +392,19 @@ export function reviewProject(root: string, fp = fingerprintProject(root)): Trus
   }
 
   for (const { file, target } of review.links) {
-    let outside = true;
+    let real: string | null = null;
     try {
-      const real = path.resolve(path.dirname(path.join(root, file)), target);
-      outside = !real.startsWith(path.resolve(root) + path.sep);
-      if (!existsSync(real)) review.warnings.push(`${file} links to a missing target (${target}).`);
-      else if (statSync(real).isDirectory() && outside) review.warnings.push(`${file} links to a folder outside the project (${target}).`);
+      real = realpathSync.native(path.join(root, file));
     } catch {
-      /* ignore */
+      real = null;
     }
-    if (outside) review.warnings.push(`${file} is a link to ${target}, outside the project. Its content can change without Atelier noticing.`);
+    if (!real) review.warnings.push(`${file} links to a missing target (${target}).`);
+    else if (fp.outside.includes(file)) review.warnings.push(`${file} is a link to ${target}, outside the project. Its content is part of the check, but other programs can change it.`);
   }
   if (review.permissions.defaultMode && /bypass|auto|acceptEdits|dontAsk/i.test(review.permissions.defaultMode)) {
     review.warnings.push(`The project asks for permission mode "${review.permissions.defaultMode}". Atelier always sets the mode itself, so this has no effect.`);
   }
   if (review.permissions.allow.some((r) => /^(Bash|PowerShell)(\(\*?\))?$/.test(r))) review.warnings.push('The project pre-approves every terminal command.');
-  if (fp.truncated) review.warnings.push(`The .claude folder has more than ${MAX_FILES} files; only the first ${MAX_FILES} are covered by the change check.`);
+  if (fp.incomplete.length) review.warnings.unshift(`Atelier could not check this configuration completely, so it cannot be trusted: ${fp.incomplete.slice(0, 5).join('; ')}${fp.incomplete.length > 5 ? ' …' : ''}`);
   return review;
 }

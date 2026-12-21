@@ -346,7 +346,7 @@ async function ownWrite<T>(pid: string | null, scope: string, fn: () => T | Prom
   const r = await fn();
   if (p && wasTrusted) {
     const fp = fingerprintProject(p.path);
-    if (fp.hash) agent.trust.grant(p.path, fp.hash);
+    if (fp.hash && !fp.incomplete.length) agent.trust.grant(p.path, fp.hash);
   }
   if (p) sendEvent({ kind: 'trust-changed', projectId: p.id });
   agent.invalidateInspect();
@@ -365,9 +365,11 @@ function registerExtensionIpc() {
     const p = mustProject(pid);
     const fp = fingerprintProject(p.path);
     if (!fp.hash) return true;
+    if (fp.incomplete.length) throw new Error(`This configuration cannot be trusted because Atelier could not check all of it: ${fp.incomplete.slice(0, 3).join('; ')}`);
     const ok = await confirmProjectTrust(p.path, reviewProject(p.path, fp));
     // trust exactly what was shown: refuse if the files changed while the dialog was open
-    if (ok && fingerprintProject(p.path).hash === fp.hash) {
+    const again = fingerprintProject(p.path);
+    if (ok && again.hash === fp.hash && !again.incomplete.length) {
       agent.trust.grant(p.path, fp.hash);
       agent.diag.add({ level: 'info', source: 'trust', text: `Trusted ${p.path}` });
     }

@@ -14,6 +14,7 @@ export function trustLabel(t: TrustState | undefined): { text: string; tone: 'go
   if (!t || t.status === 'none') return { text: 'No Claude Code config', tone: 'muted' };
   if (t.status === 'trusted') return { text: 'Trusted', tone: 'good' };
   if (t.status === 'changed') return { text: 'Changed since trusted', tone: 'warn' };
+  if (t.status === 'incomplete') return { text: 'Cannot be checked', tone: 'warn' };
   return { text: 'Restricted', tone: 'warn' };
 }
 
@@ -70,7 +71,7 @@ export function TrustPanel({ project }: { project: Project }) {
         <Icon size={16} className={cx(label.tone === 'good' ? 'text-good' : label.tone === 'warn' ? 'text-warn' : 'text-faint')} />
         <h4 className="text-sm font-medium">Trust: {label.text}</h4>
         <div className="ml-auto flex gap-2">
-          {t && t.status !== 'none' && t.status !== 'trusted' && (
+          {t && t.status !== 'none' && t.status !== 'trusted' && t.status !== 'incomplete' && (
             <Button size="sm" variant="primary" loading={busy} onClick={() => void grant()}>
               Review and trust…
             </Button>
@@ -87,7 +88,9 @@ export function TrustPanel({ project }: { project: Project }) {
           ? `Claude Code loads this project’s own configuration${t.trustedAt ? ` (trusted ${new Date(t.trustedAt).toLocaleString()})` : ''}. If any of these files change, Atelier asks again.`
           : t?.status === 'none' || !t
             ? 'This project has no .claude folder or .mcp.json, so there is nothing that could run on its own.'
-            : 'Until you trust it, chats in this project run without its hooks, MCP servers, permission rules, skills, agents, commands and CLAUDE.md.'}
+            : t.status === 'incomplete'
+              ? 'Atelier could not read all of this project’s Claude Code configuration (see the warning below), so it cannot be trusted. Chats run without it. Fix the listed files, then review again.'
+              : 'Until you trust it, chats in this project run without its hooks, MCP servers, permission rules, skills, agents, commands and CLAUDE.md.'}
       </p>
       {r && t?.status !== 'none' && (
         <div className="mt-3 rounded-lg text-xs shadow-[0_0_0_1px_var(--line-strong)]">
@@ -133,7 +136,7 @@ export function TrustBadge({ projectId }: { projectId: string }) {
       className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-sm px-1.5 text-xs text-warn transition-colors hover:bg-hover"
     >
       <ShieldAlert size={12} />
-      {t.status === 'changed' ? 'Config changed' : 'Restricted'}
+      {t.status === 'changed' ? 'Config changed' : t.status === 'incomplete' ? 'Config unchecked' : 'Restricted'}
     </button>
   );
 }

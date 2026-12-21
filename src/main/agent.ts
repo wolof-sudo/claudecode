@@ -119,6 +119,15 @@ export class AgentManager {
     const fp = fingerprintProject(projectPath);
     const st = this.trust.state(projectPath, fp);
     if (st.status === 'none' || st.status === 'trusted') return true;
+    if (st.status === 'incomplete') {
+      // fail closed: a configuration Atelier could not check completely is never offered for trust
+      if (!this.trust.wasDeclined(projectPath, fp.hash!)) {
+        this.trust.decline(projectPath, fp.hash!);
+        this.diag.add({ level: 'warn', source: 'trust', text: `Running ${projectPath} in restricted mode: its Claude Code configuration could not be checked completely (${fp.incomplete.slice(0, 3).join('; ')})` });
+        if (projectId) this.emit({ kind: 'trust-changed', projectId });
+      }
+      return false;
+    }
     if (this.trust.wasDeclined(projectPath, fp.hash!)) return false;
     let ok = false;
     try {
@@ -683,7 +692,15 @@ export class AgentManager {
     const project = conv.projectId ? this.store.getProject(conv.projectId) : null;
     const trusted = isCoding ? await this.projectTrusted(cwd, project?.id ?? null) : true;
     if (isCoding && !trusted) {
-      blocks.push({ type: 'notice', kind: 'info', text: 'Restricted mode: this project’s own Claude Code settings, hooks, MCP servers, skills, commands and CLAUDE.md are not loaded until you trust it.' });
+      const st = this.trust.state(cwd);
+      blocks.push({
+        type: 'notice',
+        kind: 'info',
+        text:
+          st.status === 'incomplete'
+            ? `Restricted mode: Atelier could not check this project’s Claude Code configuration completely (${(st.incomplete ?? []).slice(0, 2).join('; ')}), so its settings, hooks, MCP servers, skills, commands and CLAUDE.md are not loaded. See Settings → Projects.`
+            : 'Restricted mode: this project’s own Claude Code settings, hooks, MCP servers, skills, commands and CLAUDE.md are not loaded until you trust it.',
+      });
     }
 
     // The prompt is sent as a streamed user message so it carries our uuid
