@@ -88,8 +88,18 @@ approval first) — otherwise you would be “offering Claude.ai login” in a t
   deny; per-category policy (edits, terminal, web, other) in Settings. Bypass mode is never used.
 - File-change tracking through the SDK’s `PreToolUse` / `PostToolUse` hooks (added / modified with unified diffs)
 - Local persistence with SQLite (`node:sqlite`, no native module); SDK session ids for continuation and forking
-- Settings: General, Appearance, Account, Models, Thinking effort, Permissions, Projects (incl. CLAUDE.md editor),
-  Storage, About
+- Settings: General, Appearance, Account, Models, Thinking effort, Permissions, Projects (incl. CLAUDE.md editor
+  and project trust), Storage, About
+- **Claude Code extensions** (Settings → Claude Code), all through Claude Code's own files and commands:
+  plugins and marketplaces, MCP servers (stdio / HTTP / SSE, live status, OAuth sign-in), skills, subagents,
+  slash commands, hooks, diagnostics. See [PLUGIN_SYSTEM.md](PLUGIN_SYSTEM.md) and [MCP_GUIDE.md](MCP_GUIDE.md).
+- `/` autocomplete with every command Claude Code offers in the chat (built-in, custom, plugin, skills)
+- Claude's multiple-choice questions (`AskUserQuestion`) and plan approval (`ExitPlanMode`) as cards
+- "Restore files" on a message (Claude Code file checkpoints), token / context usage under answers
+- **Project trust gate**: a repository's hooks, MCP servers, permission rules, skills, agents, commands and
+  CLAUDE.md only load after you review and trust them; changes ask again. See [SECURITY.md](SECURITY.md).
+
+What exactly works and how it was tested: [FEATURE_COMPATIBILITY.md](FEATURE_COMPATIBILITY.md).
 
 ## Develop
 
@@ -141,7 +151,14 @@ The tests run the **real** Agent SDK and the **real** Claude Code binary against
 Messages API (`tests/mock-anthropic.mjs`), so they need no account and cost nothing.
 
 ```bash
+npm run lint
+npm run test:unit    # 72 unit tests (plain Node): paths, links/junctions, Windows names, front matter,
+                     # trust fingerprint, env sanitising, MCP/plugin parsing, IPC schemas, hooks editing
 npm run build
+npm run test:features # 31 checks against the real Claude Code binary: trust gate, slash commands, skills,
+                      # agents, MCP connect/fail/tool call, hooks, questions, plan approval, rewind,
+                      # parallel chats, resume after restart, plugin marketplace install/disable/uninstall
+npm run test:audit   # security checks from AUDIT_REPORT.md (C and D are known open findings)
 npm run test:agent   # 24 checks: streaming, Write/Edit/Bash, permissions allow/deny, acceptEdits,
                      # stop, session continuation, edit/regenerate forks, persistence, search, key storage
 npm run test:ui      # 15 checks: drives the built UI over DevTools, restarts the app, saves screenshots
@@ -160,8 +177,8 @@ What the tests cannot cover: real model quality, and the interactive browser sig
   commands are not listed there (they still appear in the command’s output).
 - **Subscription sign-in** opens a console window (Claude Code’s own flow) instead of an in-app dialog — by
   design, so the app never touches credentials.
-- `AskUserQuestion` (Claude asking multiple-choice questions mid-task) is disabled; Claude asks in plain text
-  instead.
+- In API-key mode a shell command Claude runs can read the API key from its environment (audit finding C,
+  see SECURITY.md). Subscription sign-in is not affected.
 - Conversation titles come from the first message (no extra model call).
 - Costs shown by the SDK are estimates and are not displayed for subscription use.
 - Only Windows x64 is packaged; the code runs on macOS/Linux in development.

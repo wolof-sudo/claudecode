@@ -34,7 +34,9 @@ mkdirSync(home, { recursive: true });
 const KEEP = ['PATH', 'Path', 'TMPDIR', 'TEMP', 'TMP', 'DISPLAY', 'XAUTHORITY', 'LANG', 'SystemRoot', 'SYSTEMROOT', 'windir', 'ComSpec', 'COMSPEC', 'PATHEXT',
   'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'CommonProgramFiles', 'SystemDrive', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OS', 'CI', 'GITHUB_ACTIONS',
   // Claude Code on Windows needs Git Bash; keep an explicit location if the machine sets one
-  'CLAUDE_CODE_GIT_BASH_PATH'];
+  'CLAUDE_CODE_GIT_BASH_PATH',
+  // Windows: Chromium and child processes expect these to exist
+  'USERNAME', 'USERDOMAIN', 'COMPUTERNAME', 'PROGRAMDATA', 'ProgramData', 'ALLUSERSPROFILE', 'PUBLIC', 'ELECTRON_ENABLE_LOGGING'];
 const env = {};
 for (const k of KEEP) if (process.env[k] !== undefined) env[k] = process.env[k];
 Object.assign(env, {
@@ -47,6 +49,8 @@ Object.assign(env, {
   ATELIER_TEST_HOME: home,
   NODE_OPTIONS: '',
 });
+
+for (const d of [env.APPDATA, env.LOCALAPPDATA]) mkdirSync(d, { recursive: true });
 
 const mock = spawn(process.execPath, ['tests/mock-anthropic.mjs'], { stdio: 'ignore', env: { ...env } });
 await new Promise((r) => setTimeout(r, 800));
