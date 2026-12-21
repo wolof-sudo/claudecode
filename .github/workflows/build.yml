@@ -7,22 +7,34 @@ on:
   pull_request:
   workflow_dispatch:
 
-# Least privilege by default (audit S10); only the release step gets write access.
+# Least privilege (audit S10): every job can only read the repository.
+# Only the `release` job, which runs for version tags after all tests passed,
+# gets `contents: write` to create the GitHub release.
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test-linux:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Production dependency audit (what ships in the app)
+        run: npm audit --omit=dev --audit-level=moderate
       - run: sudo apt-get update && sudo apt-get install -y xvfb
+      - name: Typecheck
+        run: npm run typecheck
       - run: npm run lint
       - name: Unit tests (plain Node, no Electron)
         run: npm run test:unit
@@ -31,14 +43,13 @@ jobs:
         run: npm run test:agent
       - name: Feature integration (trust, MCP, plugins, hooks, slash commands, questions, plan, rewind)
         run: npm run test:features
-      - name: Audit checks (C and D are known open findings, see AUDIT_REPORT.md)
+      - name: Security audit checks
         run: npm run test:audit
-        continue-on-error: true
       - name: UI end-to-end
         run: npm run test:ui
         env:
           SHOTS: test-screenshots
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: ui-screenshots
@@ -47,42 +58,69 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 60
-    permissions:
-      contents: write
     env:
       ELECTRON_ENABLE_LOGGING: '1'
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - name: Download the Electron binary (electron installs it lazily)
         run: node node_modules/electron/install.js
-      - name: Unit tests on Windows (paths, junctions, front matter, env)
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests on Windows (paths, junctions, cmd/PowerShell shell tracking, migrations)
         run: npm run test:unit
       - run: npm run build
       - name: Agent end-to-end on Windows (real Claude Code binary)
         run: npm run test:agent
       - name: Feature integration on Windows (real Claude Code binary)
         run: npm run test:features
-      - name: Audit checks on Windows (C and D are known open findings)
+      - name: Security audit checks on Windows
         run: npm run test:audit
-        continue-on-error: true
       - name: Build installer
         run: npm run dist:win
+        env:
+          # Code signing: only for version tags, and only if the owner has added the
+          # secrets (see SECURITY.md → Releases). Without them the installer is unsigned.
+          CSC_LINK: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.WIN_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.WIN_CSC_KEY_PASSWORD || '' }}
       - name: Smoke-test the packaged app (launch + one real agent turn)
         run: node tests/smoke-packaged.mjs release/win-unpacked/Atelier.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Atelier-Windows-x64-installer
           path: release/Atelier-Setup-*.exe
-      - name: Attach installer to the GitHub release
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test-linux, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: The tag must match package.json
+        run: |
+          v="v$(node -p "require('./package.json').version")"
+          if [ "$v" != "$GITHUB_REF_NAME" ]; then echo "::error::tag $GITHUB_REF_NAME does not match package.json version $v"; exit 1; fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: Atelier-Windows-x64-installer
+          path: dist-release
+      - name: Create the GitHub release (draft) and attach the installer
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Atelier $GITHUB_REF_NAME" --notes "Windows x64 installer. Unsigned: Windows SmartScreen will warn on first start."
-          gh release upload "$GITHUB_REF_NAME" release/Atelier-Setup-*.exe --clobber
+          ls -l dist-release
+          (cd dist-release && sha256sum Atelier-Setup-*.exe > SHA256SUMS.txt)
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Atelier $GITHUB_REF_NAME" --notes "Windows x64 installer. Check the signature before publishing: unsigned builds trigger a SmartScreen warning."
+          gh release upload "$GITHUB_REF_NAME" dist-release/Atelier-Setup-*.exe dist-release/SHA256SUMS.txt --clobber
