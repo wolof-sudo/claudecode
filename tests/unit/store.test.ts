@@ -1,12 +1,17 @@
 // Chat list and search in the database.
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Store } from '../../src/main/db';
 import type { Block } from '../../src/shared/types';
 import { tmp } from './helpers';
 
 let store: Store;
-beforeEach(() => (store = new Store(path.join(tmp(), 'a.sqlite'))));
+let file: string;
+beforeEach(() => {
+  file = path.join(tmp(), 'a.sqlite');
+  store = new Store(file);
+});
 afterEach(() => store.close());
 
 let n = 0;
@@ -46,7 +51,13 @@ describe('search', () => {
   it('one chat with many hits does not push out the others', () => {
     chat('older', [text('word')]);
     const big = chat('big', [text('word')]);
-    for (let i = 0; i < 300; i++) store.saveMessage({ id: `x${i}`, conversationId: big, role: 'user', blocks: [text('word')], createdAt: i });
+    // one transaction: 300 single commits wait for the disk each time (7 s on Windows CI)
+    const db = new DatabaseSync(file);
+    db.exec('BEGIN');
+    const add = db.prepare("INSERT INTO messages(id, conversation_id, role, blocks, created_at, seq) VALUES(?, ?, 'user', ?, ?, ?)");
+    for (let i = 0; i < 300; i++) add.run(`x${i}`, big, JSON.stringify([text('word')]), i, i + 10);
+    db.exec('COMMIT');
+    db.close();
     expect(found('word').sort()).toEqual(['big', 'older']);
   });
   it('shows the text around the hit', () => {
