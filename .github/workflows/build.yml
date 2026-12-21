@@ -92,6 +92,29 @@ jobs:
           CSC_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.WIN_CSC_KEY_PASSWORD || '' }}
       - name: Smoke-test the packaged app (launch + one real agent turn)
         run: node tests/smoke-packaged.mjs release/win-unpacked/Atelier.exe
+      - name: Run the installer itself (install, launch the installed app, uninstall)
+        # A folder with a space and an umlaut, like a real user's download folder.
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = @(Get-ChildItem release/Atelier-Setup-*.exe)
+          if ($setup.Count -ne 1) { throw "expected one installer, found $($setup.Count)" }
+          Get-FileHash $setup[0] -Algorithm SHA256 | Format-List
+          $dir = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'Downloads für Test')
+          $exe = Copy-Item $setup[0] $dir -PassThru
+          $p = Start-Process $exe.FullName -ArgumentList '/S', '/currentuser' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exited with $($p.ExitCode)" }
+          $app = @(Get-ChildItem "$env:LOCALAPPDATA\Programs\*\Atelier.exe")
+          if ($app.Count -ne 1) { throw "expected one installed Atelier.exe, found $($app.Count)" }
+          Write-Host "PASS  installed to $($app[0].FullName)"
+          node tests/smoke-packaged.mjs $app[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw 'the installed app failed the smoke test' }
+          $un = Join-Path $app[0].DirectoryName 'Uninstall Atelier.exe'
+          Start-Process $un -ArgumentList '/S', '/currentuser' -Wait
+          for ($i = 0; $i -lt 30 -and (Test-Path $app[0].FullName); $i++) { Start-Sleep 1 }
+          if (Test-Path $app[0].FullName) { throw 'the uninstaller left Atelier.exe behind' }
+          Write-Host 'PASS  uninstalled'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Atelier-Windows-x64-installer
