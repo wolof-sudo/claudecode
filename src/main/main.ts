@@ -74,8 +74,19 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-app.on('before-quit', () => {
-  agent?.stopAll();
+let quitting = false;
+app.on('before-quit', (ev) => {
+  if (quitting || !agent || agent.runningIds().length === 0) {
+    auth?.close();
+    return;
+  }
+  // let running turns save their partial answers before the process exits
+  ev.preventDefault();
+  quitting = true;
+  void agent.shutdown().finally(() => {
+    auth?.close();
+    app.quit();
+  });
 });
 
 // Block every navigation and window the app did not create; links open in the browser.

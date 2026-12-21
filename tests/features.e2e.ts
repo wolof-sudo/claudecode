@@ -218,6 +218,26 @@ app.whenReady().then(async () => {
       check('X1 two chats run at the same time without mixing answers', textOf(ra.end).includes('first-parallel') && textOf(rb.end).includes('second-parallel'));
     }
 
+    if (want('shutdown')) {
+      // quitting while a turn waits for permission: the turn ends, its answer is saved, nothing keeps running
+      const dir = path.join(root, 'shutdown');
+      mkdirSync(dir, { recursive: true });
+      const ps = store.upsertProject(dir, 'shutdown');
+      const c = store.createConversation(ps.id);
+      await agent.send({ ...base, conversationId: c.id, text: 'NODE_CMD' });
+      const first = await next(c.id);
+      const endP = next(c.id);
+      const t0 = Date.now();
+      await agent.shutdown(8000);
+      const end = await endP;
+      const saved = store.listMessages(c.id).filter((m) => m.role === 'assistant');
+      check(
+        'Q1 quitting stops a waiting turn and saves its answer',
+        first.kind === 'permission' && end.kind === 'turn-end' && agent.runningIds().length === 0 && saved.length === 1 && saved[0].error === 'Stopped',
+        `first=${first.kind} running=${agent.runningIds().length} saved=${saved.length} error=${saved[0]?.error} ms=${Date.now() - t0}`,
+      );
+    }
+
     if (want('restart')) {
       const c = store.createConversation(null);
       await agent.send({ ...base, conversationId: c.id, text: 'before restart' });

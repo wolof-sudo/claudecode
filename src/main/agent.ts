@@ -474,6 +474,21 @@ export class AgentManager {
     for (const r of this.running.values()) r.abort.abort();
   }
 
+  /**
+   * Stops every running turn and waits (bounded) until each one has saved its
+   * partial answer, so quitting the app does not lose what was already streamed.
+   * Claude Code processes are ended through their AbortController.
+   */
+  async shutdown(timeoutMs = 4000): Promise<void> {
+    for (const [id, r] of this.running) {
+      r.stopped = true;
+      for (const p of this.pendingFor(id)) this.answerPermission(p, 'deny');
+      r.abort.abort();
+    }
+    const until = Date.now() + timeoutMs;
+    while (this.running.size && Date.now() < until) await new Promise((res) => setTimeout(res, 25));
+  }
+
   /** Deletes what Atelier stored for a chat outside the database (attachments, scratch folder, grants). */
   private shellHistoryDir(conversationId: string) {
     return path.join(this.paths.scratch, '.shell-history', conversationId);

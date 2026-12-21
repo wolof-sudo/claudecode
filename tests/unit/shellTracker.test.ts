@@ -1,6 +1,6 @@
 // Shell change tracking (audit D): real commands through the platform's shells.
 import { execFileSync, execSync } from 'node:child_process';
-import { existsSync, readFileSync, symlinkSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, symlinkSync, utimesSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BlobStore, ShellTracker, restoreShellChanges, scanTree, type ShellChange } from '../../src/main/shellTracker';
@@ -135,7 +135,8 @@ describe('ShellTracker', () => {
   it('rapid consecutive changes: each command reports its own change; restore goes back to the oldest state', () => {
     const { root, store, tracker } = setup();
     const all: ShellChange[] = [];
-    for (let i = 0; i < 5; i++) {
+    // same size each time and faster than the file system's timestamp tick (about 15 ms on Windows)
+    for (let i = 0; i < 20; i++) {
       const ch = run(tracker, `t${i}`, () => write(path.join(root, 'src', 'a.txt'), `v${i}\n`));
       expect(summary(ch)).toEqual(['modified:src/a.txt']);
       all.push(...ch);
@@ -153,6 +154,19 @@ describe('ShellTracker', () => {
     const b = tracker.after('B');
     expect(summary(a)).toEqual(['deleted:notes/hello.txt', 'added:src/n.txt']);
     expect(b).toEqual([]);
+  });
+
+  it('a same-size rewrite that keeps the timestamps is still noticed (coarse file times)', () => {
+    const { root, tracker } = setup();
+    const f = path.join(root, 'src', 'a.txt');
+    const st = statSync(f);
+    const ch = run(tracker, 't1', () => {
+      write(f, 'ONE\ntwo\n');
+      utimesSync(f, st.atime, st.mtime);
+    });
+    expect(summary(ch)).toEqual(['modified:src/a.txt']);
+    // and nothing is reported again afterwards
+    expect(run(tracker, 't2', () => undefined)).toEqual([]);
   });
 
   it('touching a file without changing it is not a change', () => {
@@ -210,9 +224,10 @@ describe('ShellTracker', () => {
     const second = performance.now() - t1;
     expect(summary(ch)).toEqual(['modified:big/d7/f7.txt']);
     // generous bounds for slow CI machines; the point is "seconds, not minutes"
+    console.log(`5,000 files: first scan ${Math.round(first)} ms, rescan with one change ${Math.round(second)} ms`);
     expect(first).toBeLessThan(20_000);
     expect(second).toBeLessThan(10_000);
-  });
+  }, 120_000);
 
   it('stops at the file limit and says so', () => {
     const { root } = setup();

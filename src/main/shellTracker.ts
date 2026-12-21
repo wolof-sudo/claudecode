@@ -11,8 +11,8 @@
 // - folders like node_modules, .git, build output are skipped;
 // - files over MAX_FILE_BYTES and projects over MAX_FILES are listed but not kept;
 // - commands started in the background change files after the scan;
-// - a change is noticed through size, mtime, ctime and inode; a rewrite that
-//   keeps all four the same (same size, same timestamp tick) is missed.
+// - a change is noticed through size, mtime, ctime and inode, and for recently
+//   modified files through their content (coarse timestamps, see RACY_MS).
 //
 // Links are never followed (a linked folder is not scanned) and restoring never
 // writes through a link. Paths are relative with forward slashes on every OS.
@@ -34,10 +34,18 @@ interface Entry {
   ino: number;
 }
 const same = (a: Entry | undefined, b: Entry | undefined) => !!a && !!b && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs && a.ino === b.ino;
-export type Scan = { files: Map<string, Entry>; truncated: boolean };
+export type Scan = { files: Map<string, Entry>; truncated: boolean; at: number };
+/**
+ * File times have coarse resolution (about 15 ms on Windows, 2 s on FAT), so a
+ * same-size rewrite in the same tick keeps every stat field. Like git's "racily
+ * clean" check, files modified this close to when we looked at them are
+ * compared by content instead of trusting their stat data.
+ */
+const RACY_MS = 2500;
 
 /** Regular files under root (forward-slash relative paths). Links are not followed. */
 export function scanTree(root: string, maxFiles = MAX_FILES): Scan {
+  const at = Date.now();
   const files = new Map<string, Entry>();
   let truncated = false;
   const walk = (dir: string, rel: string) => {
@@ -69,7 +77,7 @@ export function scanTree(root: string, maxFiles = MAX_FILES): Scan {
     }
   };
   walk(root, '');
-  return { files, truncated };
+  return { files, truncated, at };
 }
 
 /** Content-addressed copies of files, per chat, so shell changes can be undone. */
@@ -138,25 +146,27 @@ const hashOf = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 export class ShellTracker {
   private pending = new Map<string, Scan>();
   /** content of files as last seen (rel → blob id), filled lazily */
-  private known = new Map<string, { entry: Entry; blob: string | null }>();
+  private known = new Map<string, { entry: Entry; blob: string | null; at: number }>();
 
   constructor(
     private root: string,
     private store: BlobStore,
   ) {}
 
-  private keep(rel: string, e: Entry) {
+  /** remembers the content of `rel`; `content` when the caller already read it */
+  private keep(rel: string, e: Entry, content?: Buffer | null) {
     const k = this.known.get(rel);
-    if (k && same(k.entry, e)) return;
+    if (content === undefined && k && same(k.entry, e) && e.mtimeMs < k.at - RACY_MS) return;
+    const at = Date.now();
     let blob: string | null = null;
     if (e.size <= MAX_FILE_BYTES) {
       try {
-        blob = this.store.put(readFileSync(path.join(this.root, rel)));
+        blob = this.store.put(content ?? readFileSync(path.join(this.root, rel)));
       } catch {
         blob = null;
       }
     }
-    this.known.set(rel, { entry: e, blob });
+    this.known.set(rel, { entry: e, blob, at });
   }
 
   before(toolUseId: string) {
@@ -182,32 +192,35 @@ export class ShellTracker {
     const addedHash = new Map<string, ShellChange>();
     for (const [rel, e] of prev.files) {
       const n = now.files.get(rel);
-      if (same(n, e)) continue;
       const k = this.known.get(rel);
-      // commands that ran in parallel see each other's changes: report each change once
-      if (!n && !k) continue;
-      if (n && k && same(k.entry, n)) continue;
-      const old = k?.blob ? this.store.get(k.blob) : null;
-      const cur = n ? read(rel) : null;
-      if (n && old && cur && old.equals(cur)) {
-        this.keep(rel, n); // touched, same content
+      if (!n && !k) continue; // deletion already reported by a parallel command
+      const statSame = !!n && same(n, e);
+      const racy = statSame && n!.size <= MAX_FILE_BYTES && n!.mtimeMs >= Math.min(prev.at, k?.at ?? prev.at) - RACY_MS;
+      if (statSame && !racy) continue;
+      if (n && !statSame && k && same(k.entry, n) && k.at - RACY_MS > n.mtimeMs) continue; // reported by a parallel command
+      const cur = n && n.size <= MAX_FILE_BYTES ? read(rel) : null;
+      if (n && cur && k?.blob && hashOf(cur) === k.blob) {
+        if (!statSame) this.keep(rel, n, cur); // touched, same content
         continue;
       }
+      if (racy && (!cur || !k)) continue;
+      const old = k?.blob ? this.store.get(k.blob) : null;
       const canDiff = old !== null && isText(old) && (cur === null || isText(cur));
       const d = canDiff ? lineDiff(rel, old?.toString('utf8') ?? null, cur?.toString('utf8') ?? null) : { diff: `Binary or large file ${n ? 'changed' : 'deleted'}: ${rel}\n`, additions: 0, deletions: 0 };
       out.push({ path: rel, kind: n ? 'modified' : 'deleted', ...d, before: k ? k.blob ?? undefined : undefined });
-      if (n) this.keep(rel, n);
+      if (n) this.keep(rel, n, cur);
       else this.known.delete(rel);
     }
     for (const [rel, n] of now.files) {
       if (prev.files.has(rel)) continue;
-      if (same(this.known.get(rel)?.entry, n)) continue; // already reported by a parallel command
+      const kn = this.known.get(rel);
+      if (kn && same(kn.entry, n)) continue; // already reported by a parallel command
       const cur = n.size <= MAX_FILE_BYTES ? read(rel) : null;
       const d = cur && isText(cur) ? lineDiff(rel, null, cur.toString('utf8')) : { diff: `New file: ${rel}\n`, additions: 0, deletions: 0 };
       const c: ShellChange = { path: rel, kind: 'added', ...d, before: null };
       out.push(c);
       if (cur) addedHash.set(hashOf(cur), c);
-      this.keep(rel, n);
+      this.keep(rel, n, cur);
     }
     // a deleted file whose exact content shows up as a new file was moved (mv, git mv, Rename-Item)
     for (const c of out) {

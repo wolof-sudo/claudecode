@@ -9,6 +9,25 @@ Everything marked **verified** below was checked by running code. Everything els
 
 ---
 
+## Status update — 2026-12-21 (stabilisation on `feature/claude-code-parity`)
+
+This section was added after the audit. The original findings below are kept as written; where a status changed, the table above says "Fixed later". Evidence is the test suites named here, run locally (Linux container) and on GitHub Actions (Linux and `windows-latest`).
+
+| Finding | Status now | Evidence |
+|---|---|---|
+| S1 trust gate | Fixed; fingerprint hardened: links followed and their content hashed, fail closed on unreadable/special files and over the file limit (status "Cannot be checked", never trusted) | `S: A1–A6`, `F: T1–T3`, `unit: trust.test.ts` (27 cases) |
+| S2 / audit C, API key in subprocess env | Fixed: Claude Code gets a per-run relay token, never the key. Remainder: a command can use the token through the relay while Atelier runs (documented in SECURITY.md §3) | `S: C`, `unit: apiRelay.test.ts` |
+| S3 env pass-through | Fixed (allow-listed child env, `src/main/env.ts`) | `unit: env.test.ts`, `A:` env check |
+| S4–S7, S9 | Fixed in the parity work (see IMPLEMENTATION_REPORT.md) | `unit`, `S: E/F`, `U:` |
+| S10 CI permissions | Fixed: all jobs read-only, separate `release` job with write for tags only, actions pinned to SHAs | `.github/workflows/build.yml` |
+| F3 / audit D, shell changes | Fixed: created/changed/deleted/moved files are tracked per command and restored by "Restore files" | `S: D, D2`, `F: R4, R5`, `unit: shellTracker.test.ts` |
+| No DB migrations | Fixed: versioned migrations (`PRAGMA user_version`), backup before upgrading, rollback on failure, newer DB refused | `unit: db.test.ts` |
+| Quit during a running turn lost the partial answer | Fixed: quit waits (max 4 s) for running turns to stop and save | `F: Q1` |
+
+`npm run test:audit` is now **14/14** (D2 added) and required in CI. Still open before a public release: code signing (needs the owner's certificate), a test on a physical Windows PC, and the subscription-mode terms question (C1).
+
+---
+
 ## 1. Executive summary
 
 Atelier is a small (~5.5k lines), cleanly written Electron app that really does run the official Claude Code binary through the Claude Agent SDK. I found no simulated agent: tool calls, file edits, shell commands, sessions and forks all go through `query()` and the bundled binary. The existing test suites pass (24/24 agent, 15/15 UI).
@@ -18,11 +37,11 @@ But the audit found one **critical** security flaw and several real functional b
 | # | Finding | Severity | Status |
 |---|---|---|---|
 | S1 | Opening a malicious repository and sending **any** message runs the repository's code (hooks in `.claude/settings.json`, servers in `.mcp.json`) with **no prompt**, and that code can read the stored API key. | **Critical** | **Fixed in this audit** (trust gate), verified |
-| S2 | The API key is in the environment of every shell command, hook and MCP server that Claude Code starts. | Medium | Open (the obvious fix breaks Claude Code on Linux; see §6) |
+| S2 | The API key is in the environment of every shell command, hook and MCP server that Claude Code starts. | Medium | **Fixed later** (local relay, see status update) |
 | F1 | "Always allow in this chat" only lasted until the end of the current answer. | P1 bug | **Fixed**, verified |
 | F2 | Deleting a chat while it runs caused an unhandled `FOREIGN KEY constraint failed` in the main process. | P2 bug | **Fixed**, verified |
 | B1 | The packaged app shipped tests, test bundles, screenshots, source maps and (on Linux) a second 300 MB Claude Code binary, because the per-platform `files` list replaced the global one. | Medium (build hygiene / possible leak of local files) | **Fixed**, verified on Linux |
-| F3 | Files deleted or changed by shell commands are not in the change list. | P2 (documented limitation) | Open |
+| F3 | Files deleted or changed by shell commands are not in the change list. | P2 (documented limitation) | **Fixed later** (shell tracking + restore, see status update) |
 | C1 | Subscription ("Connect Claude account") mode is in a grey zone of Anthropic's terms for third-party apps. | Compliance | Needs confirmation from Anthropic |
 
 **Bottom line:** Atelier is genuinely functional for one technical user on their own machine. Before this audit it was **not safe** to open untrusted repositories with it. With the fixes from this audit it is reasonable for personal use, but it is **not ready for public distribution** (unsigned, Windows not verified by me, authentication terms unclear, no update mechanism).

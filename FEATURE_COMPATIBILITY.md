@@ -14,7 +14,7 @@ Atelier 0.1 · Claude Agent SDK 0.3.353 · Claude Code 2.1.353 (bundled) · chec
 
 "Tested" names the test that proves it: `F:` = `tests/features.e2e.ts`, `A:` = `tests/agent.e2e.ts`, `S:` = `tests/audit.e2e.ts`, `U:` = `tests/ui.e2e.mjs`, `unit` = `tests/unit/*`.
 
-**Windows:** the unit, agent, feature and audit suites also run on GitHub's `windows-latest` runner (`.github/workflows/build.yml`). On 2026-12-21 all of them passed there with the real Windows Claude Code binary (audit: same two known findings). Not covered on Windows: the UI test, a physical PC, PowerShell as the shell, `cmd /c npx` MCP servers. Details in `IMPLEMENTATION_REPORT.md`.
+**Windows:** the unit, agent, feature and audit suites also run on GitHub's `windows-latest` runner (`.github/workflows/build.yml`). On 2026-12-21 all of them passed there with the real Windows Claude Code binary (audit: same two known findings at the time; both are fixed since). Not covered on Windows: the UI test, a physical PC, PowerShell as the shell, `cmd /c npx` MCP servers. Details in `IMPLEMENTATION_REPORT.md`.
 
 The model is mocked in all tests. That proves Atelier ↔ SDK ↔ Claude Code wiring, not model quality.
 
@@ -107,7 +107,8 @@ The model is mocked in all tests. That proves Atelier ↔ SDK ↔ Claude Code wi
 | Compaction | yes | `/compact`, `compact_boundary` | notice in chat | — | PARTIALLY (no test) |
 | Resume | yes | `resume` | automatic per chat | A, F: X2 | **FULLY** |
 | Fork | yes | `forkSession` | "Retry" / edit message forks | A | **FULLY** |
-| Checkpoints / rewind files | yes | `enableFileCheckpointing`, `rewindFiles` | "Restore files" on user messages with preview | F: R1–R3 | **FULLY** | Shell-made changes are not restored (Claude Code limitation). |
+| Checkpoints / rewind files | yes | `enableFileCheckpointing`, `rewindFiles` | "Restore files" on user messages with preview | F: R1–R5, S: D2 | **FULLY** | Changes by terminal commands are tracked and restored by Atelier itself (not by Claude Code), see SECURITY.md §6. |
+| Changes made by terminal commands | no (Claude Code does not track them) | PreToolUse/PostToolUse hooks | listed in the Changes panel and under the command (created / changed / deleted / moved) | S: D, F: R4, unit: shellTracker | **FULLY** on Linux; Windows cmd/PowerShell covered by unit tests on the Windows runner | Background commands, files > 2 MB and skipped folders (node_modules, .git …) are not covered. |
 | Rewind conversation | yes | `resumeSessionAt` | edit + resend replaces history | A | **FULLY** |
 | Background tasks | yes | `task_*` messages, `stopTask` | notices | — | PARTIALLY | No task list / stop button. |
 | Attachments (files, images, PDFs) | yes | prompt content | paperclip, paste, drop | A (files) | PARTIALLY | Image/PDF content not tested with the mock. |
