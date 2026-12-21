@@ -54,7 +54,7 @@ app.whenReady().then(async () => {
     if (process.platform === 'linux' && !(await safeStorage.isAsyncEncryptionAvailable())) safeStorage.setUsePlainTextEncryption(true);
     await auth.setApiKey('sk-ant-test-000000000000000000000000');
     const env = await auth.childEnv();
-    check('API key only reaches the child env', env.ANTHROPIC_API_KEY?.startsWith('sk-ant-test') === true);
+    check('child env gets a relay token, never the real key (audit C)', env.ANTHROPIC_API_KEY?.startsWith('atelier-relay-') === true && !JSON.stringify(env).includes('sk-ant-test') && env.ANTHROPIC_BASE_URL?.startsWith('http://127.0.0.1:') === true);
     check('API key is stored encrypted', !(store.getKv('apiKey.encrypted') ?? '').includes('sk-ant'));
     const st = await auth.status();
     check('auth status (api key mode)', st.loggedIn && st.method === 'api_key', JSON.stringify({ ...st, cliVersion: st.cliVersion }));
