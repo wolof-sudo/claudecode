@@ -36,28 +36,45 @@ The per-feature status is in [FEATURE_COMPATIBILITY.md](FEATURE_COMPATIBILITY.md
 
 Changes to existing components were kept small (navigation entries, one line each for the trust panel, header chip, composer menu, message notices/usage/restore).
 
+## Stabilisation (2026-12-21)
+
+After the parity work, the remaining audit findings and release blockers were fixed on this branch before merging to `main`:
+
+| Problem | Root cause | Fix | Files | Regression tests |
+|---|---|---|---|---|
+| API key readable by shell commands, hooks, MCP servers (audit C / S2) | key passed to Claude Code as `ANTHROPIC_API_KEY`, inherited by every child | local relay with a per-run random token; Claude Code never gets the key | `apiRelay.ts`, `auth.ts` | `S: C`, `unit: apiRelay` (5), agent env check |
+| Shell deletions/moves invisible and not restorable (audit D / F3) | Claude Code checkpoints only cover its file tools | scan before/after each Bash/PowerShell call, per-chat content store, restore together with checkpoints | `shellTracker.ts`, `agent.ts`, `ChangesPanel.tsx`, `Activity.tsx`, `ChatExtras.tsx` | `S: D, D2`, `F: R4, R5`, `unit: shellTracker` (17: sh, cmd, PowerShell, git, rename, rapid, parallel, links, 5k files, limits) |
+| Same-size rewrites within one timestamp tick missed (found by the Windows CI run) | NTFS times ~15 ms resolution | content compare for recently modified files (git's racy-clean idea) | `shellTracker.ts` | `unit: rapid…`, `timestamp-preserving rewrite` |
+| Trust survived changes behind links | links were hashed by target text only | follow links, hash target content, flag outside targets, markers for broken/cyclic links | `trust.ts` | `unit: trust` cases 1–8 |
+| Truncated or unreadable config could be trusted | fingerprint marked `truncated` but trust still compared the hash; unreadable files hashed as a constant | `incomplete` fingerprint → status "Cannot be checked", never trusted, grant refused | `trust.ts`, `agent.ts`, `main.ts`, `TrustPanel.tsx` | `unit: trust` limit (exactly 50 / 51 of 50), permission denied, FIFO |
+| No schema versioning | `CREATE IF NOT EXISTS` only | numbered migrations in transactions, `user_version`, backup copy, rollback, newer DB refused with a message | `db.ts`, `main.ts` | `unit: db` (8) |
+| Quitting during a turn lost the streamed answer | `before-quit` aborted and the process exited before the save | quit waits (≤ 4 s) for turns to stop and save; relay closed | `agent.ts`, `main.ts`, `auth.ts` | `F: Q1` |
+| CI: write permission on the Windows build job, tag-pinned actions, audit allowed to fail | — | read-only jobs, separate `release` job (tags, after tests), SHA-pinned actions, typecheck + production `npm audit`, audit required, tag/version check, optional signing secrets | `.github/workflows/build.yml` | the workflow itself |
+
+Not changed on purpose: no auto-updater was added (none existed; out of scope), no UI redesign, no new features.
+
 ## Tests
 
-| Suite | What | Mocked | Linux (sandbox) | Linux CI | Windows CI |
+| Suite | What | Mocked | Linux (local container) | Linux CI | Windows CI |
 |---|---|---|---|---|---|
-| `npm run lint` | eslint (bugs, not style) | – | pass | pass | – |
-| `npm run test:unit` | 72 tests: paths, links/junctions, Windows names and paths, front matter, trust fingerprint, env, MCP/plugin parsing, IPC schemas, hooks editing | file system only (real temp dirs) | 72/72 | pass | 72/72 |
-| `npm run build` | typecheck + production build | – | pass | pass | pass |
-| `npm run test:agent` | 24 checks, existing suite | model only | 24/24 | 24/24 | 24/24 |
-| `npm run test:features` | 31 checks, new: trust, slash, skills, agents, MCP connect/fail/tool call, hooks, questions, plan, rewind, parallel chats, restart, plugins | model only | 31/31 | 31/31 | 31/31 |
-| `npm run test:audit` | 13 security checks from the audit | model only | 11/13 (C, D known open) | 11/13 | 11/13 (same two) |
-| `npm run test:ui` | 15 UI checks over DevTools | model only | 15/15 | 15/15 | not run (Linux/Xvfb harness) |
-| packaged smoke test | installer build, launch, one agent turn | model only | – | – | pass |
+| `npm run typecheck` | TypeScript | – | pass | see PR | see PR |
+| `npm run lint` | eslint (bugs, not style) | – | pass | see PR | – |
+| `npm run test:unit` | 119 tests: paths, links/junctions, Windows names, front matter, trust fingerprint incl. links and limits, env, relay, MCP/plugin parsing, IPC schemas, hooks editing, shell tracking, migrations | file system only (real temp dirs, real shells) | 115 pass, 4 skipped (2 need a non-root user: passed separately as `nobody`; cmd and PowerShell tests need Windows/pwsh) | see PR | see PR |
+| `npm run build` | typecheck + production build | – | pass | see PR | see PR |
+| `npm run test:agent` | 24 checks | model only | 24/24 | see PR | see PR |
+| `npm run test:features` | 34 checks: trust, slash, skills, agents, MCP, hooks, questions, plan, rewind incl. shell move, parallel chats, quit, restart, plugins | model only | 34/34 | see PR | see PR |
+| `npm run test:audit` | 14 security checks | model only | 14/14 | see PR | see PR |
+| `npm run test:ui` | 15 UI checks over DevTools | model only | 15/15 | see PR | not run (Linux/Xvfb harness) |
+| `npm audit --omit=dev` | production dependencies | – | 0 vulnerabilities | see PR | – |
+| packaged smoke test | installer build, launch, one agent turn | model only | – | – | see PR |
 
-"Model only" means: the Anthropic API is replaced by `tests/mock-anthropic.mjs`. The Agent SDK and the Claude Code binary are real.
+"Model only" means: the Anthropic API is replaced by `tests/mock-anthropic.mjs`. The Agent SDK and the Claude Code binary are real. The final CI results are recorded in the pull request to `main`.
 
 ### Windows
 
-The Windows CI job (`windows-latest`, run 50701050291 on commit 23c7050, 2026-12-21) ran unit tests, build, all three e2e suites against the real Windows Claude Code binary, the NSIS installer build and the packaged-app smoke test. **All passed** (audit: the same two known findings C and D as on Linux).
+Windows is tested only on GitHub's `windows-latest` runner: unit tests (including real `cmd.exe`, Windows PowerShell and git), build, all three e2e suites against the real Windows Claude Code binary, the NSIS installer build and the packaged-app smoke test. The Windows run already found one real bug in this round (coarse NTFS timestamps, see above) and, earlier, the 8.3 short-path bug (`C:\Users\RUNNER~1\…` made Claude Code treat in-project edits as outside; projects are now stored under their real long path).
 
-Getting there found one real Windows bug: when a project path is an 8.3 short name (`C:\Users\RUNNER~1\…`), Claude Code treated edits inside the project as outside it and asked for permission even in auto-accept mode. Projects are now stored under their real long path (`realpathSync.native`).
-
-Still not covered on Windows: the UI test (its harness needs Xvfb), a physical Windows PC (only GitHub's runner), PowerShell as Claude Code's shell (the runner uses Git Bash), and MCP servers started through `cmd /c npx`.
+Not covered on Windows: the UI test (its harness needs Xvfb), a physical Windows PC (install, upgrade over 0.1.0, uninstall, SmartScreen), PowerShell as Claude Code's own shell (the runner uses Git Bash), MCP servers started through `cmd /c npx`, and the permission-denied trust tests (they use POSIX permissions).
 
 No claim of Windows compatibility is made beyond what the Windows CI job shows.
 
@@ -67,13 +84,16 @@ No claim of Windows compatibility is made beyond what the Windows CI job shows.
 - Saving an agent or command dropped simple front-matter keys Atelier does not edit (`color`, `permissionMode`, `disable-model-invocation` …). They are kept now.
 - Diagnostics masked secrets only in the detail text, not in the summary line.
 - Notice blocks would have been shown as "Thought process" by the chat renderer.
+- Same-size file rewrites within one NTFS timestamp tick were not seen as changes (Windows CI).
 
 ## Not done / limits (also in the matrix)
 
-- Audit **C** (API key readable by shell commands in API-key mode): `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` fixes it but needs bubblewrap on Linux and forces default permission mode, so it is not enabled.
-- Audit **D** (shell deletions not tracked / not restored): Claude Code limitation.
+- Audit C remainder: while Atelier runs, a command can send its own API requests through the relay with the token (cannot read the key; token dies with the app).
+- Shell tracking does not cover background processes that keep writing after the command returns, files over 2 MB (listed, not restorable) and skipped folders (`node_modules`, `.git`, build output).
+- The trust fingerprint covers `.mcp.json` and `.claude/`, not scripts elsewhere in the repo that a hook calls.
 - MCP OAuth sign-in, plugin update, marketplace update/remove, marketplace-declared install commands, project/local-scope plugin installs: code exists, not integration-tested.
-- Not implemented: plugin user options, MCP reconnect/toggle buttons, background task list with stop, output style picker, editor for permission rules in settings files, user-level CLAUDE.md editor.
+- Not implemented: plugin user options, MCP reconnect/toggle buttons, background task list with stop, output style picker, editor for permission rules in settings files, user-level CLAUDE.md editor, auto-update.
+- Code signing is configured but needs the owner's certificate (`WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD`).
 - Revoking trust applies from the next message; a running session keeps its config.
 
 ## How to install and manage extensions

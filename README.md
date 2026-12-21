@@ -32,7 +32,7 @@ Open **Settings → Account** (or click *Connect* on the start screen). There ar
 | | Claude subscription | Anthropic API key |
 |---|---|---|
 | Billing | Counts against your Claude Pro/Max/… plan limits | Billed per token to your Claude Console account |
-| How it works | **Connect Claude account** opens Claude Code’s own `claude auth login` in a console window. You sign in on Anthropic’s website in your browser (paste the code into the console window if the browser shows one). Claude Code stores its credentials itself in `%USERPROFILE%\.claude\.credentials.json`. | Paste a Console key (`sk-ant-…`). It is encrypted with Electron `safeStorage` (DPAPI on Windows) and only passed to the local Claude Code process as an environment variable. |
+| How it works | **Connect Claude account** opens Claude Code’s own `claude auth login` in a console window. You sign in on Anthropic’s website in your browser (paste the code into the console window if the browser shows one). Claude Code stores its credentials itself in `%USERPROFILE%\.claude\.credentials.json`. | Paste a Console key (`sk-ant-…`). It is encrypted with Electron `safeStorage` (DPAPI on Windows). Claude Code gets only a random token for a local relay in Atelier, which adds the key to each request. |
 | What Atelier sees | Nothing secret. It only asks `claude auth status` whether a login exists. | The encrypted blob; the key is decrypted only in the main process. |
 
 **Disconnect** runs `claude auth logout`, **Re-authenticate** runs the sign-in again.
@@ -188,14 +188,16 @@ What the tests cannot cover: real model quality, and the interactive browser sig
 
 ## Known limitations
 
-- **Unsigned installer** → SmartScreen warning. Code signing needs a certificate.
+- **Unsigned installer** → SmartScreen warning. Signing is set up in CI and needs the owner's certificate
+  (`WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD`, see SECURITY.md §7).
 - **No auto-update** yet.
-- **Changed-files panel** tracks edits made with Claude’s file tools. Files deleted or moved through shell
-  commands are not listed there (they still appear in the command’s output).
+- **Changed-files panel** tracks edits made with Claude’s file tools and files that terminal commands
+  created, changed, deleted or moved. Not covered: background processes that keep writing after a command
+  returns, files over 2 MB (listed, not restorable) and folders like `node_modules` and `.git`.
 - **Subscription sign-in** opens a console window (Claude Code’s own flow) instead of an in-app dialog — by
   design, so the app never touches credentials.
-- In API-key mode a shell command Claude runs can read the API key from its environment (audit finding C,
-  see SECURITY.md). Subscription sign-in is not affected.
+- In API-key mode Claude Code only gets a token for a local relay, never the key itself. While Atelier runs,
+  a command could still use that token to send API requests (see SECURITY.md §3).
 - Conversation titles come from the first message (no extra model call).
 - Costs shown by the SDK are estimates and are not displayed for subscription use.
 - Only Windows x64 is packaged; the code runs on macOS/Linux in development.
