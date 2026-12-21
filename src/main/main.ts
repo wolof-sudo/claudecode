@@ -42,7 +42,14 @@ if (!app.requestSingleInstanceLock()) {
 function init() {
   const userData = app.getPath('userData');
   mkdirSync(userData, { recursive: true });
-  store = new Store(path.join(userData, 'atelier.sqlite'));
+  try {
+    store = new Store(path.join(userData, 'atelier.sqlite'));
+  } catch (e) {
+    // never start on a database we could not open or update: the user's chats stay untouched on disk
+    dialog.showErrorBox('Atelier cannot open its data', `${(e as Error).message}\n\nFile: ${path.join(userData, 'atelier.sqlite')}`);
+    app.exit(1);
+    return;
+  }
   auth = new Auth(store, app.getVersion());
   agent = new AgentManager(
     store,

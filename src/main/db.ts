@@ -2,6 +2,7 @@
 // Stores conversations, messages, projects and settings. Never credentials.
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import type {
   AppSettings,
   ChatMessage,
@@ -23,34 +24,103 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
 type Row = Record<string, unknown>;
 
+export interface Migration {
+  version: number;
+  name: string;
+  up: (db: DatabaseSync) => void;
+}
+
+/**
+ * Schema migrations, applied in order, each in its own transaction together
+ * with `PRAGMA user_version`. Never edit a shipped migration; add a new one.
+ *
+ * Version 1 is the schema every Atelier build up to and including 0.1.0 created
+ * (with CREATE … IF NOT EXISTS and no version number), so it is safe to run on
+ * those databases: it only creates what is missing.
+ */
+export const MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    name: 'baseline schema',
+    up: (db) =>
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS projects (
+          id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
+          created_at INTEGER NOT NULL, last_opened_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS conversations (
+          id TEXT PRIMARY KEY, title TEXT NOT NULL,
+          project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+          session_id TEXT, starred INTEGER NOT NULL DEFAULT 0, model TEXT,
+          created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS messages (
+          id TEXT PRIMARY KEY,
+          conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+          role TEXT NOT NULL, blocks TEXT NOT NULL, attachments TEXT,
+          sdk_uuid TEXT, error TEXT, meta TEXT, created_at INTEGER NOT NULL,
+          seq INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, seq);
+        CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      `),
+  },
+];
+
+export class DatabaseTooNewError extends Error {
+  constructor(
+    public found: number,
+    public supported: number,
+  ) {
+    super(`This data was saved by a newer version of Atelier (schema ${found}; this version knows up to ${supported}). Please install the newer version again. Your data was not changed.`);
+  }
+}
+
+/**
+ * Brings the database to the newest schema. A database from a newer app
+ * version is refused untouched. Before changing a database that already holds
+ * data, a copy is written next to it (`<file>.backup-v<old>`). A failing
+ * migration is rolled back, so the file stays at the last good version.
+ */
+export function migrate(db: DatabaseSync, file: string | null, migrations: Migration[] = MIGRATIONS): { from: number; to: number; backup: string | null } {
+  const current = Number((db.prepare('PRAGMA user_version').get() as Row).user_version ?? 0);
+  const latest = migrations.reduce((m, x) => Math.max(m, x.version), 0);
+  if (current > latest) throw new DatabaseTooNewError(current, latest);
+  const pending = migrations.filter((m) => m.version > current).sort((a, b) => a.version - b.version);
+  if (!pending.length) return { from: current, to: current, backup: null };
+  let backup: string | null = null;
+  const hasData = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").get();
+  if (file && file !== ':memory:' && hasData) {
+    backup = `${file}.backup-v${current}`;
+    if (!existsSync(backup)) db.prepare('VACUUM INTO ?').run(backup);
+  }
+  for (const m of pending) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      m.up(db);
+      db.exec(`PRAGMA user_version = ${Math.trunc(m.version)}`);
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw new Error(`Database update ${m.version} (${m.name}) failed and was rolled back: ${(e as Error).message}`, { cause: e });
+    }
+  }
+  return { from: current, to: latest, backup };
+}
+
 export class Store {
   private db: DatabaseSync;
+  readonly migration: { from: number; to: number; backup: string | null };
 
-  constructor(file: string) {
+  constructor(file: string, migrations: Migration[] = MIGRATIONS) {
     this.db = new DatabaseSync(file);
-    this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA foreign_keys = ON;
-      CREATE TABLE IF NOT EXISTS projects (
-        id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
-        created_at INTEGER NOT NULL, last_opened_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS conversations (
-        id TEXT PRIMARY KEY, title TEXT NOT NULL,
-        project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
-        session_id TEXT, starred INTEGER NOT NULL DEFAULT 0, model TEXT,
-        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS messages (
-        id TEXT PRIMARY KEY,
-        conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-        role TEXT NOT NULL, blocks TEXT NOT NULL, attachments TEXT,
-        sdk_uuid TEXT, error TEXT, meta TEXT, created_at INTEGER NOT NULL,
-        seq INTEGER NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, seq);
-      CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-    `);
+    try {
+      this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+      this.migration = migrate(this.db, file, migrations);
+    } catch (e) {
+      this.db.close();
+      throw e;
+    }
   }
 
   close() {
