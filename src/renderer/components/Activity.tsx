@@ -15,7 +15,7 @@ import {
   SquareTerminal,
   Wrench,
 } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { memo, useMemo, useState, type ReactNode } from 'react';
 import type { Block, FileChange } from '../../shared/types';
 import { CopyButton, Markdown } from './Markdown';
 import { Spinner, cx } from './ui';
@@ -276,7 +276,7 @@ function StatusIcon({ t, icon }: { t: ToolBlock; icon: ReactNode }) {
   return <>{icon}</>;
 }
 
-export function ToolRow({ t }: { t: ToolBlock }) {
+export const ToolRow = memo(function ToolRow({ t }: { t: ToolBlock }) {
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(false);
   const d = describeTool(t);
@@ -311,7 +311,7 @@ export function ToolRow({ t }: { t: ToolBlock }) {
       </div>
     </div>
   );
-}
+});
 
 function summarize(tools: ToolBlock[]) {
   const counts = { read: 0, search: 0, edit: 0, command: 0, web: 0, other: 0 };

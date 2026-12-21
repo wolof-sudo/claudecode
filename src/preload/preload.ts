@@ -16,11 +16,13 @@ import type {
   HookEntry,
   HooksFile,
   InspectResult,
+  LiveState,
   McpScope,
   McpServerEntry,
   McpServerInput,
   ModelOption,
   PermissionAnswer,
+  PermissionModeChoice,
   PluginCatalog,
   Project,
   SearchHit,
@@ -66,7 +68,7 @@ const api = {
   conversations: {
     list: () => inv<Conversation[]>('conv:list'),
     create: (projectId: string | null) => inv<Conversation>('conv:create', projectId),
-    update: (id: string, patch: { title?: string; starred?: boolean }) => inv<Conversation>('conv:update', { id, patch }),
+    update: (id: string, patch: { title?: string; starred?: boolean; permissionMode?: PermissionModeChoice | null }) => inv<Conversation>('conv:update', { id, patch }),
     remove: (id: string) => inv<void>('conv:delete', id),
     messages: (id: string) => inv<ChatMessage[]>('conv:messages', id),
     search: (q: string) => inv<SearchHit[]>('conv:search', q),
@@ -74,7 +76,7 @@ const api = {
   agent: {
     send: (p: SendPayload) => inv<{ userMessage: ChatMessage }>('agent:send', p),
     stop: (conversationId: string) => inv<boolean>('agent:stop', conversationId),
-    running: () => inv<string[]>('agent:running'),
+    live: () => inv<LiveState[]>('agent:live'),
     answer: (a: PermissionAnswer) => inv<boolean>('agent:permission', a),
     inspect: (projectId: Pid, force = false) => inv<InspectResult>('agent:inspect', { projectId, force }),
     rewind: (conversationId: string, messageId: string, dryRun: boolean) =>
@@ -144,6 +146,8 @@ const api = {
     pick: () => inv<string[]>('dialog:pickFiles'),
     /** Absolute path of a dropped File object (Electron's supported way). */
     pathFor: (file: File) => webUtils.getPathForFile(file),
+    /** Stores a pasted image that has no path on disk (a screenshot) and returns its path. */
+    savePasted: (name: string, data: Uint8Array) => inv<string>('files:savePasted', { name, data }),
   },
   openExternal: (url: string) => inv<void>('shell:openExternal', url),
   platform: process.platform,

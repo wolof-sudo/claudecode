@@ -1,7 +1,6 @@
 import { ChevronRight, Folder, FolderOpen, FolderPlus, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Search, Settings, Star, StarOff, Trash2, UserRound } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Conversation, Project } from '../../shared/types';
-import { api } from '../api';
 import {
   addProject,
   askConfirm,
@@ -13,7 +12,7 @@ import {
   renameConversation,
   setStarred,
   updateSettings,
-  useStore,
+  revealProject, useStore,
 } from '../store';
 import { SidebarMascot } from './mascot/MascotParts';
 import { ContextMenu, IconButton, Kbd, Menu, MenuItem, MenuSeparator, StatusDot, cx } from './ui';
@@ -201,7 +200,7 @@ function ProjectRow({ p, convs }: { p: Project; convs: Conversation[] }) {
         <MenuItem icon={<Plus size={14} />} onClick={() => (setCtx(null), newChat(p.id))}>
           New chat in {p.name}
         </MenuItem>
-        <MenuItem icon={<FolderOpen size={14} />} onClick={() => (setCtx(null), void api.projects.reveal(p.id))}>
+        <MenuItem icon={<FolderOpen size={14} />} onClick={() => (setCtx(null), void revealProject(p.id))}>
           Show in Explorer
         </MenuItem>
         <MenuSeparator />

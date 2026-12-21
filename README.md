@@ -67,6 +67,13 @@ approval first) — otherwise you would be “offering Claude.ai login” in a t
 - **Stop** (Esc) interrupts the agent. **Retry** regenerates the last answer, **Edit** resends a message;
   both fork the Claude Code session at the right point.
 - Chats, projects and settings persist across restarts; sessions continue where they stopped.
+- **While Claude works** you can keep writing: Enter puts the message in line and it is sent when the turn ends. If the
+  turn fails or you stop it, waiting messages go back into the message box. Unsent text belongs to its chat.
+- **`@`** in a project chat lists project files to mention; **screenshots** can be pasted straight into the message box.
+- **Permission mode** (ask / auto-accept / plan) is set per chat in the message box. The default for new chats is in
+  Settings → General. Approving a plan only changes the mode of that chat.
+- **Desktop notifications** tell you when Claude is done or needs an answer while Atelier is in the background. They never
+  contain commands, file names or chat text except the chat title (Settings → General turns them off).
 - Shortcuts: `Ctrl+N` new chat, `Ctrl+K` (or `Ctrl+Shift+P`) command palette for chats, projects and actions,
   `Ctrl+B` sidebar, `Ctrl+,` settings, `Enter` / `Esc` allow / deny a permission request. Right-click a chat or
   project for its actions.
@@ -168,16 +175,16 @@ Messages API (`tests/mock-anthropic.mjs`), so they need no account and cost noth
 
 ```bash
 npm run lint
-npm run test:unit    # 72 unit tests (plain Node): paths, links/junctions, Windows names, front matter,
+npm run test:unit    # unit tests (plain Node): paths, links/junctions, Windows names, front matter,
                      # trust fingerprint, env sanitising, MCP/plugin parsing, IPC schemas, hooks editing
 npm run build
-npm run test:features # 31 checks against the real Claude Code binary: trust gate, slash commands, skills,
+npm run test:features # checks against the real Claude Code binary: trust gate, slash commands, skills,
                       # agents, MCP connect/fail/tool call, hooks, questions, plan approval, rewind,
                       # parallel chats, resume after restart, plugin marketplace install/disable/uninstall
-npm run test:audit   # security checks from AUDIT_REPORT.md (C and D are known open findings)
+npm run test:audit   # security checks from AUDIT_REPORT.md (all must pass)
 npm run test:agent   # 24 checks: streaming, Write/Edit/Bash, permissions allow/deny, acceptEdits,
                      # stop, session continuation, edit/regenerate forks, persistence, search, key storage
-npm run test:ui      # 15 checks: drives the built UI over DevTools, restarts the app, saves screenshots
+npm run test:ui      # drives the built UI over DevTools, restarts the app, saves screenshots
 node tests/ui.visual.mjs  # seeds a realistic workspace and screenshots every main screen, light + dark, 900–2560 px
 node tests/smoke-packaged.mjs release/win-unpacked/Atelier.exe   # packaged-app smoke test
 npm run test:mascot  # mascot SVGs, <Mascot> component, its CSS and the app icon (no build needed)

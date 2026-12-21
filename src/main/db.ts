@@ -20,6 +20,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   policies: { fileEdits: 'ask', terminal: 'ask', network: 'ask', other: 'ask' },
   authMode: 'subscription',
   sidebarCollapsed: false,
+  notifications: true,
 };
 
 type Row = Record<string, unknown>;
@@ -114,6 +115,8 @@ export class Store {
 
   constructor(file: string, migrations: Migration[] = MIGRATIONS) {
     this.db = new DatabaseSync(file);
+    // SQLite's LIKE ignores case only for ASCII; this also matches Ä/ä, É/é …
+    this.db.function('contains_text', { deterministic: true }, (hay, needle) => (typeof hay === 'string' && foldCase(hay).includes(String(needle)) ? 1 : 0));
     try {
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
       this.migration = migrate(this.db, file, migrations);
@@ -200,11 +203,11 @@ export class Store {
 
   // ---------- conversations ----------
   listConversations(): Conversation[] {
-    return (this.db.prepare('SELECT * FROM conversations ORDER BY updated_at DESC').all() as Row[]).map(toConversation);
+    return (this.db.prepare(`${SELECT_CONVERSATION} ORDER BY c.updated_at DESC`).all() as Row[]).map(toConversation);
   }
 
   getConversation(id: string): Conversation | null {
-    const r = this.db.prepare('SELECT * FROM conversations WHERE id = ?').get(id) as Row | undefined;
+    const r = this.db.prepare(`${SELECT_CONVERSATION} WHERE c.id = ?`).get(id) as Row | undefined;
     return r ? toConversation(r) : null;
   }
 
@@ -217,6 +220,7 @@ export class Store {
       sessionId: null,
       starred: false,
       model: null,
+      permissionMode: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -228,46 +232,53 @@ export class Store {
     return c;
   }
 
-  updateConversation(id: string, patch: Partial<Pick<Conversation, 'title' | 'sessionId' | 'starred' | 'model' | 'projectId'>>) {
+  /** Does not touch updated_at: only messages move a chat up in the list, not renaming or starring it. */
+  updateConversation(id: string, patch: Partial<Pick<Conversation, 'title' | 'sessionId' | 'starred' | 'model' | 'projectId' | 'permissionMode'>>) {
     const cur = this.getConversation(id);
     if (!cur) throw new Error('Conversation not found');
-    const next = { ...cur, ...patch, updatedAt: Date.now() };
+    const next = { ...cur, ...patch };
     this.db
-      .prepare('UPDATE conversations SET title = ?, project_id = ?, session_id = ?, starred = ?, model = ?, updated_at = ? WHERE id = ?')
-      .run(next.title, next.projectId, next.sessionId, next.starred ? 1 : 0, next.model, next.updatedAt, id);
+      .prepare('UPDATE conversations SET title = ?, project_id = ?, session_id = ?, starred = ?, model = ? WHERE id = ?')
+      .run(next.title, next.projectId, next.sessionId, next.starred ? 1 : 0, next.model, id);
+    if (patch.permissionMode !== undefined) {
+      if (patch.permissionMode) this.setKv(`chatMode:${id}`, patch.permissionMode);
+      else this.deleteKv(`chatMode:${id}`);
+    }
     return next;
   }
 
   deleteConversation(id: string) {
     this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
     this.deleteKv(`chatGrants:${id}`);
+    this.deleteKv(`chatMode:${id}`);
   }
 
+  /** Chats whose title or visible text (not tool input or output) contains the query, newest first. */
   searchConversations(query: string): SearchHit[] {
-    const q = `%${query.replace(/[%_]/g, (m) => '\\' + m)}%`;
+    const needle = foldCase(query.trim());
+    if (!needle) return [];
     const rows = this.db
       .prepare(
-        `SELECT c.id AS id, c.title AS title, m.blocks AS blocks
-         FROM conversations c LEFT JOIN messages m ON m.conversation_id = c.id
-         WHERE c.title LIKE ? ESCAPE '\\' OR m.blocks LIKE ? ESCAPE '\\'
-         ORDER BY c.updated_at DESC LIMIT 200`,
+        `SELECT c.id AS id, c.title AS title,
+                (SELECT json_extract(j.value, '$.text')
+                 FROM messages m, json_each(CASE WHEN json_valid(m.blocks) THEN m.blocks ELSE '[]' END) j
+                 WHERE m.conversation_id = c.id AND json_extract(j.value, '$.type') = 'text'
+                   AND contains_text(json_extract(j.value, '$.text'), ?1)
+                 ORDER BY m.seq LIMIT 1) AS hit
+         FROM conversations c
+         WHERE hit IS NOT NULL OR contains_text(c.title, ?1)
+         ORDER BY c.updated_at DESC LIMIT 30`,
       )
-      .all(q, q) as Row[];
-    const seen = new Map<string, SearchHit>();
-    const needle = query.toLowerCase();
-    for (const r of rows) {
-      const id = String(r.id);
-      if (seen.has(id)) continue;
+      .all(needle) as Row[];
+    return rows.map((r) => {
       let snippet = '';
-      if (r.blocks) {
-        const text = extractText(String(r.blocks));
-        const i = text.toLowerCase().indexOf(needle);
-        if (i >= 0) snippet = (i > 30 ? '…' : '') + text.slice(Math.max(0, i - 30), i + 90).replace(/\s+/g, ' ');
+      if (r.hit != null) {
+        const text = String(r.hit).normalize('NFC');
+        const i = Math.max(0, text.toLowerCase().indexOf(needle));
+        snippet = (i > 30 ? '…' : '') + text.slice(Math.max(0, i - 30), i + 90).replace(/\s+/g, ' ');
       }
-      seen.set(id, { conversationId: id, title: String(r.title), snippet });
-      if (seen.size >= 30) break;
-    }
-    return [...seen.values()];
+      return { conversationId: String(r.id), title: String(r.title), snippet };
+    });
   }
 
   // ---------- messages ----------
@@ -316,17 +327,12 @@ export class Store {
   }
 }
 
-function extractText(blocksJson: string): string {
-  try {
-    const blocks = JSON.parse(blocksJson) as Array<{ type: string; text?: string }>;
-    return blocks
-      .filter((b) => b.type === 'text')
-      .map((b) => b.text ?? '')
-      .join('\n');
-  } catch {
-    return '';
-  }
-}
+const foldCase = (s: string) => s.normalize('NFC').toLowerCase();
+
+const PERMISSION_MODES = ['default', 'acceptEdits', 'plan'];
+
+// the chat's own permission mode lives in kv, so older Atelier versions can still open the database
+const SELECT_CONVERSATION = `SELECT c.*, k.value AS permission_mode FROM conversations c LEFT JOIN kv k ON k.key = 'chatMode:' || c.id`;
 
 function toProject(r: Row): Project {
   return {
@@ -346,6 +352,7 @@ function toConversation(r: Row): Conversation {
     sessionId: r.session_id == null ? null : String(r.session_id),
     starred: Number(r.starred) === 1,
     model: r.model == null ? null : String(r.model),
+    permissionMode: PERMISSION_MODES.includes(String(r.permission_mode)) ? (String(r.permission_mode) as Conversation['permissionMode']) : null,
     createdAt: Number(r.created_at),
     updatedAt: Number(r.updated_at),
   };

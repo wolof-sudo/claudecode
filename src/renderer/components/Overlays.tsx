@@ -25,7 +25,7 @@ export function ConfirmHost() {
             )}
             <div className="min-w-0">
               <h2 className="font-display text-lg font-semibold tracking-[-0.01em]">{r.title}</h2>
-              {r.body && <p className="mt-1.5 text-sm leading-relaxed text-muted">{r.body}</p>}
+              {r.body && <p className="scroll-thin mt-1.5 max-h-[50vh] overflow-y-auto whitespace-pre-line break-words text-sm leading-relaxed text-muted">{r.body}</p>}
             </div>
           </div>
           <div className="mt-5 flex justify-end gap-2">

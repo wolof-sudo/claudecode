@@ -1,8 +1,7 @@
 import { ChevronRight, FolderOpen, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { FileChange } from '../../shared/types';
-import { api } from '../api';
-import { setState, useStore } from '../store';
+import { setState, revealProject, useStore } from '../store';
 import { ChangeStat, DiffView, toolChanges } from './Activity';
 import { MascotEmpty } from './mascot/MascotParts';
 import { IconButton, cx } from './ui';
@@ -61,7 +60,7 @@ export function ChangesPanel() {
         {files.length > 0 && <ChangeStat change={{ ...totals, path: '', kind: 'modified', diff: '' }} />}
         <div className="flex-1" />
         {conv?.projectId && (
-          <IconButton label="Show project in Explorer" size="sm" onClick={() => api.projects.reveal(conv.projectId!)}>
+          <IconButton label="Show project in Explorer" size="sm" onClick={() => void revealProject(conv.projectId!)}>
             <FolderOpen size={15} />
           </IconButton>
         )}

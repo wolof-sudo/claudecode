@@ -34,9 +34,11 @@ import type {
   Conversation,
   FileChange,
   InspectResult,
+  LiveState,
   ModelOption,
   PermissionAnswer,
   PermissionPolicies,
+  PermissionRequest,
   Question,
   SendPayload,
   TrustReview,
@@ -65,7 +67,7 @@ type Decision = Omit<PermissionAnswer, 'requestId'>;
 
 interface PendingPermission {
   conversationId: string;
-  kind: 'tool' | 'question' | 'plan';
+  request: PermissionRequest;
   resolve: (d: Decision) => void;
 }
 
@@ -73,6 +75,8 @@ interface Running {
   abort: AbortController;
   query: Query | null;
   stopped: boolean;
+  messageId: string;
+  blocks: Block[];
 }
 
 export interface AgentPaths {
@@ -153,6 +157,16 @@ export class AgentManager {
 
   runningIds() {
     return [...this.running.keys()];
+  }
+
+  /** Everything a window needs to show turns that were already running when it loaded. */
+  liveStates(): LiveState[] {
+    return [...this.running].map(([conversationId, r]) => ({
+      conversationId,
+      messageId: r.messageId,
+      blocks: structuredClone(r.blocks),
+      permissions: [...this.pending.values()].filter((p) => p.conversationId === conversationId).map((p) => p.request),
+    }));
   }
 
   // ------------------------------------------------------------------ probe
@@ -285,30 +299,28 @@ export class AgentManager {
     return [...this.pending.entries()].filter(([, p]) => p.conversationId === conversationId).map(([id]) => id);
   }
 
-  private ask(conversationId: string, kind: PendingPermission['kind'], signal: AbortSignal, build: (requestId: string) => AgentEvent): Promise<Decision> {
+  private ask(conversationId: string, signal: AbortSignal, req: Omit<PermissionRequest, 'requestId' | 'conversationId'>): Promise<Decision> {
     const requestId = randomUUID();
+    const request: PermissionRequest = { ...req, requestId, conversationId };
     return new Promise<Decision>((resolve) => {
-      this.pending.set(requestId, { conversationId, kind, resolve });
+      this.pending.set(requestId, { conversationId, request, resolve });
       signal.addEventListener('abort', () => {
         if (this.pending.delete(requestId)) {
           this.emit({ kind: 'permission-resolved', conversationId, requestId });
           resolve({ decision: 'deny' });
         }
       });
-      this.emit(build(requestId));
+      this.emit({ kind: 'permission', request });
     });
   }
 
-  private makeCanUseTool(conversationId: string, policies: PermissionPolicies, deniedIds: Set<string>): CanUseTool {
+  private makeCanUseTool(conversationId: string, policies: PermissionPolicies, deniedIds: Set<string>, cwd: string): CanUseTool {
     return async (toolName, input, opts) => {
       // AskUserQuestion: Claude asks the user multiple-choice questions mid-task.
       if (toolName === 'AskUserQuestion') {
         const questions = parseQuestions(input);
         if (!questions) return { behavior: 'deny', message: 'The question could not be shown.' };
-        const d = await this.ask(conversationId, 'question', opts.signal, (requestId) => ({
-          kind: 'permission',
-          request: { requestId, conversationId, kind: 'question', toolName, input: sanitizeInput(input), canRemember: false, questions },
-        }));
+        const d = await this.ask(conversationId, opts.signal, { kind: 'question', toolName, input: sanitizeInput(input), canRemember: false, questions });
         if (d.decision === 'deny' || !d.answers) {
           if (opts.toolUseID) deniedIds.add(opts.toolUseID);
           return { behavior: 'deny', message: 'The user dismissed the question without answering. Ask in plain text or continue with your best judgement.' };
@@ -323,18 +335,16 @@ export class AgentManager {
 
       // ExitPlanMode: the user approves (or rejects) the plan. Never auto-approved.
       if (toolName === 'ExitPlanMode') {
-        const d = await this.ask(conversationId, 'plan', opts.signal, (requestId) => ({
-          kind: 'permission',
-          request: { requestId, conversationId, kind: 'plan', toolName, input: sanitizeInput(input), canRemember: false },
-        }));
+        const d = await this.ask(conversationId, opts.signal, { kind: 'plan', toolName, input: sanitizeInput(input), canRemember: false });
         if (d.decision === 'deny') {
           if (opts.toolUseID) deniedIds.add(opts.toolUseID);
           const fb = d.feedback?.trim();
           return { behavior: 'deny', message: fb ? `The user wants changes to the plan before you start: ${fb.slice(0, 4000)}` : 'The user did not approve the plan. Stay in plan mode and ask what to change.' };
         }
         const mode = d.mode === 'acceptEdits' ? 'acceptEdits' : 'default';
-        const s = this.store.getSettings();
-        this.store.saveSettings({ ...s, permissionMode: mode });
+        // only this chat leaves plan mode: approving one plan must not make every
+        // other chat (and every future one) accept edits without asking
+        if (this.store.getConversation(conversationId)) this.store.updateConversation(conversationId, { permissionMode: mode });
         this.emit({ kind: 'mode-changed', conversationId, mode });
         return { behavior: 'allow', updatedInput: input, updatedPermissions: [{ type: 'setMode', mode, destination: 'session' }] };
       }
@@ -345,19 +355,15 @@ export class AgentManager {
         if (opts.toolUseID) deniedIds.add(opts.toolUseID);
         return { behavior: 'deny', message: `The user's permission settings block ${toolName}.` };
       }
-      const d = await this.ask(conversationId, 'tool', opts.signal, (requestId) => ({
-        kind: 'permission',
-        request: {
-          requestId,
-          conversationId,
-          kind: 'tool',
-          toolName,
-          input: sanitizeInput(input),
-          reason: opts.decisionReason,
-          blockedPath: opts.blockedPath,
-          canRemember: !!opts.suggestions?.length,
-        },
-      }));
+      const d = await this.ask(conversationId, opts.signal, {
+        kind: 'tool',
+        toolName,
+        input: sanitizeInput(input),
+        reason: opts.decisionReason,
+        // Claude Code also names paths inside the project (e.g. the target of `> file`)
+        blockedPath: opts.blockedPath && isOutside(cwd, opts.blockedPath) ? opts.blockedPath : undefined,
+        canRemember: !!opts.suggestions?.length,
+      });
       if (d.decision === 'deny') {
         if (opts.toolUseID) deniedIds.add(opts.toolUseID);
         return { behavior: 'deny', message: 'The user denied this action.' } satisfies PermissionResult;
@@ -419,21 +425,25 @@ export class AgentManager {
     let resume: string | undefined = conv.sessionId ?? undefined;
     let resumeSessionAt: string | undefined;
     let forkSession = false;
+    let priorAttachments: Attachment[] = [];
     if (payload.replaceFromMessageId) {
       const history = this.store.listMessages(conv.id);
       const idx = history.findIndex((m) => m.id === payload.replaceFromMessageId);
       if (idx < 0 || history[idx].role !== 'user') throw new Error('Message to replace not found');
-      const prevAssistant = [...history.slice(0, idx)].reverse().find((m) => m.role === 'assistant');
+      priorAttachments = history[idx].attachments ?? [];
+      // the last answer Claude Code knows about; a failed turn in between has no uuid
+      const prevAssistant = history.slice(0, idx).findLast((m) => m.role === 'assistant' && m.sdkUuid);
       if (prevAssistant?.sdkUuid && conv.sessionId) {
         resumeSessionAt = prevAssistant.sdkUuid;
         forkSession = true;
       } else {
         resume = undefined; // replacing the first turn: start fresh
       }
-      this.store.truncateFrom(payload.replaceFromMessageId);
     }
 
-    const attachments = this.copyAttachments(conv.id, payload.attachments);
+    // may throw (file gone, too large), so it runs before anything is removed from the history
+    const attachments = this.copyAttachments(conv.id, payload.attachments, priorAttachments);
+    if (payload.replaceFromMessageId) this.store.truncateFrom(payload.replaceFromMessageId);
     const userMessage: ChatMessage = {
       id: randomUUID(),
       conversationId: conv.id,
@@ -585,11 +595,14 @@ export class AgentManager {
   }
 
 
-  private copyAttachments(conversationId: string, sources: string[]): Attachment[] {
+  private copyAttachments(conversationId: string, sources: string[], prior: Attachment[] = []): Attachment[] {
     if (!sources.length) return [];
     const dir = path.join(this.paths.attachments, conversationId);
     mkdirSync(dir, { recursive: true });
     return sources.map((src) => {
+      // retry / edit: the chat already owns this copy, keep it and its original name
+      const own = prior.find((a) => a.path === src);
+      if (own && existsSync(own.path)) return own;
       if (!path.isAbsolute(src)) throw new Error('Attachments must be absolute paths');
       const st = statSync(src);
       if (!st.isFile()) throw new Error(`${src} is not a file`);
@@ -611,7 +624,6 @@ export class AgentManager {
     const settings = this.store.getSettings();
     const isCoding = !!projectPath;
     const cwd = projectPath ?? path.join(this.paths.scratch, conv.id);
-    mkdirSync(cwd, { recursive: true });
     const attachDir = path.join(this.paths.attachments, conv.id);
 
     const assistant: ChatMessage = {
@@ -626,15 +638,24 @@ export class AgentManager {
     const deniedIds = new Set<string>();
     const before = new Map<string, { abs: string; rel: string; content: string | null }>();
     const streamedMessageIds = new Set<string>();
-    const running: Running = { abort: new AbortController(), query: null, stopped: false };
+    const running: Running = { abort: new AbortController(), query: null, stopped: false, messageId: assistant.id, blocks };
     this.running.set(conv.id, running);
     this.emit({ kind: 'turn-start', conversationId: conv.id, messageId: assistant.id });
 
     let snapshotTimer: NodeJS.Timeout | null = null;
+    // Only the blocks from the first changed one on are sent: in a long turn the
+    // earlier ones (with up to 20 KB of tool output each) would otherwise be
+    // copied to the window again for every few words of streamed text.
+    let dirtyFrom = 0;
+    const changed = (index: number) => {
+      dirtyFrom = Math.min(dirtyFrom, Math.max(0, index));
+    };
     const snapshot = (immediate = false) => {
       const fire = () => {
         snapshotTimer = null;
-        this.emit({ kind: 'block-snapshot', conversationId: conv.id, messageId: assistant.id, blocks: structuredClone(blocks) });
+        const from = Math.min(dirtyFrom, blocks.length);
+        dirtyFrom = blocks.length;
+        this.emit({ kind: 'block-snapshot', conversationId: conv.id, messageId: assistant.id, from, blocks: structuredClone(blocks.slice(from)) });
       };
       if (immediate) {
         if (snapshotTimer) clearTimeout(snapshotTimer);
@@ -660,6 +681,7 @@ export class AgentManager {
         const tool = findTool(input.tool_use_id);
         if (tool && changes.length) {
           tool.changes = changes;
+          changed(blocks.indexOf(tool));
           snapshot();
         }
       } catch (e) {
@@ -685,6 +707,7 @@ export class AgentManager {
         const tool = findTool(input.tool_use_id);
         if (tool && change) {
           tool.change = change;
+          changed(blocks.indexOf(tool));
           snapshot();
         }
       }
@@ -704,84 +727,87 @@ export class AgentManager {
     const grants = this.chatGrants(conv.id);
     allowed.push(...grants.rules);
 
-    const project = conv.projectId ? this.store.getProject(conv.projectId) : null;
-    const trusted = isCoding ? await this.projectTrusted(cwd, project?.id ?? null) : true;
-    if (isCoding && !trusted) {
-      const st = this.trust.state(cwd);
-      blocks.push({
-        type: 'notice',
-        kind: 'info',
-        text:
-          st.status === 'incomplete'
-            ? `Restricted mode: Atelier could not check this project’s Claude Code configuration completely (${(st.incomplete ?? []).slice(0, 2).join('; ')}), so its settings, hooks, MCP servers, skills, commands and CLAUDE.md are not loaded. See Settings → Projects.`
-            : 'Restricted mode: this project’s own Claude Code settings, hooks, MCP servers, skills, commands and CLAUDE.md are not loaded until you trust it.',
-      });
-    }
-
-    // The prompt is sent as a streamed user message so it carries our uuid
-    // (file checkpoints are keyed by it). The stream stays open until the
-    // turn's result arrives, then ends so the Claude Code process exits.
     let endInput: () => void = () => undefined;
-    const inputDone = new Promise<void>((r) => (endInput = r));
-    const userMsg: SDKUserMessage = {
-      type: 'user',
-      message: { role: 'user', content: prompt },
-      parent_tool_use_id: null,
-      uuid: promptUuid as SDKUserMessage['uuid'],
-      origin: { kind: 'human' } as SDKUserMessage['origin'],
-    };
-    async function* promptStream(): AsyncGenerator<SDKUserMessage> {
-      yield userMsg;
-      await inputDone;
-    }
-
-    const options: Options = {
-      abortController: running.abort,
-      cwd,
-      additionalDirectories: [...(existsSync(attachDir) ? [attachDir] : []), ...grants.dirs.filter((d) => existsSync(d))],
-      env: await this.auth.childEnv(),
-      pathToClaudeCodeExecutable: claudeExecutablePath(),
-      includePartialMessages: true,
-      includeHookEvents: true,
-      permissionMode: isCoding ? payload.permissionMode : 'default',
-      canUseTool: this.makeCanUseTool(conv.id, pol, deniedIds),
-      allowedTools: allowed.filter((t) => !INTERACTIVE_TOOLS.includes(t)),
-      disallowedTools: disallowed,
-      settingSources: isCoding && trusted ? ['user', 'project', 'local'] : ['user'],
-      systemPrompt: isCoding ? { type: 'preset', preset: 'claude_code' } : CHAT_SYSTEM_PROMPT,
-      enableFileCheckpointing: isCoding,
-      hooks: isCoding
-        ? {
-            PreToolUse: [
-              { matcher: EDIT_TOOLS.join('|'), hooks: [preHook] },
-              { matcher: SHELL_TOOLS.join('|'), hooks: [shellPre] },
-            ],
-            PostToolUse: [
-              { matcher: EDIT_TOOLS.join('|'), hooks: [postHook] },
-              { matcher: SHELL_TOOLS.join('|'), hooks: [shellPost] },
-            ],
-            PostToolUseFailure: [{ matcher: SHELL_TOOLS.join('|'), hooks: [shellPost] }],
-          }
-        : undefined,
-      stderr: (d) => {
-        if (process.env.ATELIER_DEBUG) process.stderr.write(`[claude] ${d}`);
-        const line = d.trim();
-        if (line && /error|fail|warn|denied|not trusted/i.test(line)) this.diag.add({ level: /error|fail/i.test(line) ? 'error' : 'warn', source: 'claude', conversationId: conv.id, text: line.slice(0, 500) });
-      },
-    };
-    if (!isCoding) options.tools = ['Read', 'Glob', 'Grep', 'AskUserQuestion', ...(pol.network === 'deny' ? [] : NETWORK_TOOLS)];
-    if (payload.model) options.model = payload.model;
-    if (payload.effort !== 'default') options.effort = payload.effort;
-    if (sess.resume) options.resume = sess.resume;
-    if (sess.resumeSessionAt) options.resumeSessionAt = sess.resumeSessionAt;
-    if (sess.forkSession) options.forkSession = true;
-
     let errorText: string | null = null;
     try {
+      mkdirSync(cwd, { recursive: true });
+      const trusted = isCoding ? await this.projectTrusted(cwd, conv.projectId) : true;
+      const env = await this.auth.childEnv();
+      // stopped while the trust question was open: do not start Claude Code at all
+      if (running.stopped) return;
+      if (isCoding && !trusted) {
+        const st = this.trust.state(cwd);
+        blocks.push({
+          type: 'notice',
+          kind: 'info',
+          text:
+            st.status === 'incomplete'
+              ? `Restricted mode: Atelier could not check this project’s Claude Code configuration completely (${(st.incomplete ?? []).slice(0, 2).join('; ')}), so its settings, hooks, MCP servers, skills, commands and CLAUDE.md are not loaded. See Settings → Projects.`
+              : 'Restricted mode: this project’s own Claude Code settings, hooks, MCP servers, skills, commands and CLAUDE.md are not loaded until you trust it.',
+        });
+      }
+
+      // The prompt is sent as a streamed user message so it carries our uuid
+      // (file checkpoints are keyed by it). The stream stays open until the
+      // turn's result arrives, then ends so the Claude Code process exits.
+      const inputDone = new Promise<void>((r) => (endInput = r));
+      const userMsg: SDKUserMessage = {
+        type: 'user',
+        message: { role: 'user', content: prompt },
+        parent_tool_use_id: null,
+        uuid: promptUuid as SDKUserMessage['uuid'],
+        origin: { kind: 'human' } as SDKUserMessage['origin'],
+      };
+      async function* promptStream(): AsyncGenerator<SDKUserMessage> {
+        yield userMsg;
+        await inputDone;
+      }
+
+      const options: Options = {
+        abortController: running.abort,
+        cwd,
+        additionalDirectories: [...(existsSync(attachDir) ? [attachDir] : []), ...grants.dirs.filter((d) => existsSync(d))],
+        env,
+        pathToClaudeCodeExecutable: claudeExecutablePath(),
+        includePartialMessages: true,
+        includeHookEvents: true,
+        permissionMode: isCoding ? payload.permissionMode : 'default',
+        canUseTool: this.makeCanUseTool(conv.id, pol, deniedIds, cwd),
+        allowedTools: allowed.filter((t) => !INTERACTIVE_TOOLS.includes(t)),
+        disallowedTools: disallowed,
+        settingSources: isCoding && trusted ? ['user', 'project', 'local'] : ['user'],
+        systemPrompt: isCoding ? { type: 'preset', preset: 'claude_code' } : CHAT_SYSTEM_PROMPT,
+        enableFileCheckpointing: isCoding,
+        hooks: isCoding
+          ? {
+              PreToolUse: [
+                { matcher: EDIT_TOOLS.join('|'), hooks: [preHook] },
+                { matcher: SHELL_TOOLS.join('|'), hooks: [shellPre] },
+              ],
+              PostToolUse: [
+                { matcher: EDIT_TOOLS.join('|'), hooks: [postHook] },
+                { matcher: SHELL_TOOLS.join('|'), hooks: [shellPost] },
+              ],
+              PostToolUseFailure: [{ matcher: SHELL_TOOLS.join('|'), hooks: [shellPost] }],
+            }
+          : undefined,
+        stderr: (d) => {
+          if (process.env.ATELIER_DEBUG) process.stderr.write(`[claude] ${d}`);
+          const line = d.trim();
+          if (line && /error|fail|warn|denied|not trusted/i.test(line)) this.diag.add({ level: /error|fail/i.test(line) ? 'error' : 'warn', source: 'claude', conversationId: conv.id, text: line.slice(0, 500) });
+        },
+      };
+      if (!isCoding) options.tools = ['Read', 'Glob', 'Grep', 'AskUserQuestion', ...(pol.network === 'deny' ? [] : NETWORK_TOOLS)];
+      if (payload.model) options.model = payload.model;
+      if (payload.effort !== 'default') options.effort = payload.effort;
+      if (sess.resume) options.resume = sess.resume;
+      if (sess.resumeSessionAt) options.resumeSessionAt = sess.resumeSessionAt;
+      if (sess.forkSession) options.forkSession = true;
+
       const q = query({ prompt: promptStream(), options });
       running.query = q;
       for await (const msg of q as AsyncIterable<SDKMessage>) {
-        this.handleMessage(msg, { conv, assistant, blocks, streamedMessageIds, deniedIds, snapshot, findTool, isCoding });
+        this.handleMessage(msg, { conv, assistant, blocks, streamedMessageIds, deniedIds, changed, snapshot, findTool, isCoding });
         if (msg.type === 'result') {
           endInput();
           if (msg.subtype !== 'success') {
@@ -825,13 +851,16 @@ export class AgentManager {
       blocks: Block[];
       streamedMessageIds: Set<string>;
       deniedIds: Set<string>;
+      /** marks the block at `index` (and everything after it) for the next snapshot */
+      changed: (index: number) => void;
       snapshot: (immediate?: boolean) => void;
       findTool: (id: string) => Extract<Block, { type: 'tool' }> | undefined;
       isCoding: boolean;
     },
   ) {
-    const { blocks, snapshot } = ctx;
+    const { blocks, changed, snapshot } = ctx;
     const notice = (kind: Extract<Block, { type: 'notice' }>['kind'], text: string) => {
+      changed(blocks.length);
       blocks.push({ type: 'notice', kind, text });
       snapshot(true);
     };
@@ -883,12 +912,14 @@ export class AgentManager {
         const ev = msg.event as { type: string; message?: { id?: string }; content_block?: { type: string }; delta?: { type: string; text?: string; thinking?: string } };
         if (ev.type === 'message_start' && ev.message?.id) ctx.streamedMessageIds.add(ev.message.id);
         else if (ev.type === 'content_block_start') {
+          changed(blocks.length);
           if (ev.content_block?.type === 'text') blocks.push({ type: 'text', text: '' });
           else if (ev.content_block?.type === 'thinking') blocks.push({ type: 'thinking', text: '' });
         } else if (ev.type === 'content_block_delta' && ev.delta) {
           const last = blocks[blocks.length - 1];
           if (ev.delta.type === 'text_delta' && last?.type === 'text') last.text += ev.delta.text ?? '';
           else if (ev.delta.type === 'thinking_delta' && last?.type === 'thinking') last.text += ev.delta.thinking ?? '';
+          changed(blocks.length - 1);
           snapshot();
         }
         return;
@@ -897,6 +928,7 @@ export class AgentManager {
         if (msg.parent_tool_use_id) return;
         ctx.assistant.sdkUuid = msg.uuid;
         const content = (msg.message?.content ?? []) as Array<{ type: string; id?: string; name?: string; input?: unknown; text?: string; thinking?: string }>;
+        changed(blocks.length);
         const wasStreamed = !!msg.message?.id && ctx.streamedMessageIds.has(msg.message.id);
         for (const c of content) {
           if (c.type === 'tool_use' && c.id && !ctx.findTool(c.id)) {
@@ -921,6 +953,7 @@ export class AgentManager {
           tool.result = truncate(toolResultText(c.content));
           tool.status = ctx.deniedIds.has(c.tool_use_id) ? 'denied' : c.is_error ? 'error' : 'done';
           if (tool.status !== 'done') delete tool.change;
+          changed(blocks.indexOf(tool));
         }
         snapshot(true);
         return;
@@ -1015,6 +1048,11 @@ function relPath(cwd: string, abs: string) {
   return (r.startsWith('..') ? abs : r).split(path.sep).join('/');
 }
 
+export function isOutside(root: string, file: string) {
+  const r = path.relative(root, path.resolve(root, file));
+  return r === '..' || r.startsWith(`..${path.sep}`) || path.isAbsolute(r);
+}
+
 function readSmall(abs: string): string | null {
   try {
     const st = statSync(abs);
@@ -1026,15 +1064,17 @@ function readSmall(abs: string): string | null {
   }
 }
 
-function makeChange(rel: string, beforeText: string | null, afterText: string | null): FileChange | null {
+export function makeChange(rel: string, beforeText: string | null, afterText: string | null): FileChange | null {
   if (beforeText === afterText) return null;
   const kind: FileChange['kind'] = beforeText === null ? 'added' : afterText === null ? 'deleted' : 'modified';
   const patch = createTwoFilesPatch(`a/${rel}`, `b/${rel}`, beforeText ?? '', afterText ?? '', '', '', { context: 3 });
   let additions = 0;
   let deletions = 0;
-  for (const line of patch.split('\n')) {
-    if (line.startsWith('+') && !line.startsWith('+++')) additions++;
-    else if (line.startsWith('-') && !line.startsWith('---')) deletions++;
+  // count only inside the hunks: a removed SQL comment ("-- x") looks like a "---" header
+  const body = patch.indexOf('\n@@');
+  for (const line of body < 0 ? [] : patch.slice(body + 1).split('\n')) {
+    if (line.startsWith('+')) additions++;
+    else if (line.startsWith('-')) deletions++;
   }
   return { path: rel, kind, diff: truncate(patch, 120_000), additions, deletions };
 }
@@ -1061,7 +1101,7 @@ function truncate(s: string, max = MAX_RESULT) {
 function sanitizeInput(input: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(input)) {
-    out[k] = typeof v === 'string' && v.length > 20_000 ? v.slice(0, 20_000) + '…' : v;
+    out[k] = typeof v === 'string' ? truncate(v) : v;
   }
   return out;
 }

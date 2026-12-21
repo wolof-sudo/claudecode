@@ -60,11 +60,12 @@ export function runClaude(
       finish(124, `\nTimed out after ${Math.round(timeoutMs / 1000)} s`);
     }, timeoutMs);
     const cap = 8 * 1024 * 1024;
-    child.stdout.on('data', (d: Buffer) => {
-      if (stdout.length < cap) stdout += d.toString('utf8');
+    // decode as a stream: a chunk can end in the middle of a multi-byte character (ü, é, emoji)
+    child.stdout.setEncoding('utf8').on('data', (d: string) => {
+      if (stdout.length < cap) stdout += d;
     });
-    child.stderr.on('data', (d: Buffer) => {
-      if (stderr.length < cap) stderr += d.toString('utf8');
+    child.stderr.setEncoding('utf8').on('data', (d: string) => {
+      if (stderr.length < cap) stderr += d;
     });
     child.on('error', (e) => finish(1, e.message));
     child.on('close', (code) => finish(code ?? 1));

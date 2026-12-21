@@ -1,8 +1,10 @@
-import { ArrowUp, Brain, FileText, Image as ImageIcon, Paperclip, ShieldCheck, Sparkles, Square, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { PermissionModeChoice } from '../../shared/types';
+import { ArrowUp, Brain, Clock, FileText, Image as ImageIcon, Paperclip, ShieldCheck, Sparkles, Square, X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import type { PermissionModeChoice, Project } from '../../shared/types';
 import { api } from '../api';
-import { updateSettings, useStore } from '../store';
+import { EMPTY_DRAFT, effortFor } from '../lib/composer';
+import { addAttachments, draftKey, errMsg, setChatMode, setDraft, toast, unqueue, updateSettings, useChatMode, useStore } from '../store';
+import { useFileMenu } from './FileMenu';
 import { useModelControls } from './Header';
 import { Dropdown, IconButton, cx } from './ui';
 import { useSlashMenu } from './extensions/SlashMenu';
@@ -45,26 +47,28 @@ export function Composer({
   onSend,
   running,
   onStop,
-  projectName,
-  attachments,
-  setAttachments,
+  project,
   autoFocusKey,
   disabledReason,
 }: {
   onSend: (text: string, attachments: string[]) => void;
   running: boolean;
   onStop: () => void;
-  projectName: string | null;
-  attachments: string[];
-  setAttachments: (a: string[]) => void;
+  project: Project | null;
   autoFocusKey: string;
   disabledReason: string | null;
 }) {
   const auth = useStore((s) => s.auth);
   const { settings, modelOptions, effortOptions, effortSupported } = useModelControls();
-  const [text, setText] = useState('');
+  const models = useStore((s) => s.models);
+  const mode = useChatMode();
+  const key = useStore(draftKey);
+  const { text, attachments } = useStore((s) => s.drafts[key]) ?? EMPTY_DRAFT;
+  const queued = useStore((s) => (s.currentId ? s.queue[s.currentId] : undefined)) ?? [];
   const ta = useRef<HTMLTextAreaElement>(null);
+  const setText = (t: string) => setDraft(key, { text: t });
   const slash = useSlashMenu(text, setText);
+  const fileMenu = useFileMenu(project?.id ?? null, text, setText, ta);
 
   useLayoutEffect(() => {
     const el = ta.current;
@@ -77,14 +81,23 @@ export function Composer({
     ta.current?.focus();
   }, [autoFocusKey]);
 
-  const canSend = !running && !disabledReason && (text.trim().length > 0 || attachments.length > 0);
+  // while Claude works, sending queues the message for after the turn
+  const canSend = !disabledReason && (text.trim().length > 0 || attachments.length > 0);
   const submit = () => {
     if (!canSend) return;
+    setDraft(key, EMPTY_DRAFT); // first: a message that cannot be sent is put back into the draft
     onSend(text.trim() || 'Please look at the attached file(s).', attachments);
-    setText('');
-    setAttachments([]);
   };
-  const sendHint = settings?.sendWithEnter ? 'Enter sends, Shift+Enter adds a line' : 'Ctrl+Enter sends';
+  /** Screenshots and copied images have no path on disk; the main process stores them first. */
+  const pasteFiles = async (files: File[]) => {
+    try {
+      const paths = await Promise.all(files.map(async (f) => api.files.pathFor(f) || api.files.savePasted(f.name || 'pasted-image.png', new Uint8Array(await f.arrayBuffer()))));
+      addAttachments(key, paths);
+    } catch (e) {
+      toast(`Could not attach the pasted file: ${errMsg(e)}`);
+    }
+  };
+  const sendHint = running ? `${settings?.sendWithEnter ? 'Enter' : 'Ctrl+Enter'} sends this when Claude is done` : settings?.sendWithEnter ? 'Enter sends, Shift+Enter adds a line' : 'Ctrl+Enter sends';
 
   return (
     <div className="mx-auto w-full max-w-[780px] px-5 pb-3 max-[900px]:px-3">
@@ -97,20 +110,40 @@ export function Composer({
           'focus-within:shadow-[var(--shadow-composer),0_0_0_1px_color-mix(in_srgb,var(--accent)_55%,transparent),0_0_0_4px_var(--accent-soft)]',
         )}
       >
-        {slash.menu}
+        {slash.menu ?? fileMenu.menu}
+        {queued.length > 0 && (
+          <ul aria-label="Waiting messages" className="border-b border-line px-3 py-2">
+            {queued.map((q, i) => (
+              <li key={i} className="flex h-7 items-center gap-2 text-xs text-muted">
+                <Clock size={12} className="shrink-0 text-faint" />
+                <span className="min-w-0 flex-1 truncate">
+                  {q.text}
+                  {q.attachments.length > 0 && <span className="text-faint"> ({q.attachments.length === 1 ? '1 file' : `${q.attachments.length} files`})</span>}
+                </span>
+                <span className="shrink-0 text-2xs text-faint">{i === 0 ? 'Sent when Claude is done' : 'After that'}</span>
+                {key !== 'new' && (
+                  <IconButton label="Don’t send, edit again" size="sm" className="-mr-1.5" onClick={() => (unqueue(key, i), ta.current?.focus())}>
+                    <X size={13} />
+                  </IconButton>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-3 pt-3">
             {attachments.map((p) => (
-              <AttachmentChip key={p} path={p} onRemove={() => setAttachments(attachments.filter((x) => x !== p))} />
+              <AttachmentChip key={p} path={p} onRemove={() => setDraft(key, { attachments: attachments.filter((x) => x !== p) })} />
             ))}
           </div>
         )}
         <textarea
           ref={ta}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => (setText(e.target.value), fileMenu.onCaret())}
+          onSelect={fileMenu.onCaret}
           onKeyDown={(e) => {
-            if (slash.onKeyDown(e)) return;
+            if (slash.onKeyDown(e) || fileMenu.onKeyDown(e)) return;
             const sendKey = settings?.sendWithEnter ? e.key === 'Enter' && !e.shiftKey : e.key === 'Enter' && (e.ctrlKey || e.metaKey);
             if (sendKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
@@ -118,13 +151,13 @@ export function Composer({
             }
           }}
           onPaste={(e) => {
-            const paths = [...e.clipboardData.files].map((f) => api.files.pathFor(f)).filter(Boolean);
-            if (paths.length) {
-              e.preventDefault();
-              setAttachments([...new Set([...attachments, ...paths])].slice(0, 20));
-            }
+            const files = [...e.clipboardData.files];
+            // Word and Excel put a picture of the copied text next to the text: the text is meant
+            if (!files.length || e.clipboardData.getData('text/plain')) return;
+            e.preventDefault();
+            void pasteFiles(files);
           }}
-          placeholder={disabledReason ?? (projectName ? `Describe a change in ${projectName}…` : 'Ask anything…')}
+          placeholder={disabledReason ?? (project ? `Describe a change in ${project.name}…` : 'Ask anything…')}
           rows={1}
           aria-label="Message"
           aria-describedby="composer-hint"
@@ -135,20 +168,20 @@ export function Composer({
             label="Attach files"
             onClick={async () => {
               const picked = await api.files.pick();
-              if (picked.length) setAttachments([...new Set([...attachments, ...picked])].slice(0, 20));
+              if (picked.length) addAttachments(key, picked);
             }}
           >
             <Paperclip size={16} />
           </IconButton>
-          {projectName && settings && (
+          {project && settings && (
             <Dropdown
               label="Permission mode"
               up
               icon={<ShieldCheck size={14} />}
-              value={settings.permissionMode}
+              value={mode}
               options={MODE_OPTIONS}
               heading="When Claude wants to change things"
-              onChange={(v) => updateSettings({ permissionMode: v })}
+              onChange={(v) => void setChatMode(v)}
             />
           )}
           <div className="flex-1" />
@@ -156,6 +189,7 @@ export function Composer({
             <>
               <Dropdown
                 label="Model"
+                shrink
                 align="right"
                 up
                 icon={<Sparkles size={13} />}
@@ -170,7 +204,7 @@ export function Composer({
                   align="right"
                   up
                   icon={<Brain size={13} />}
-                  value={settings.effort}
+                  value={effortFor(models, settings.model, settings.effort)}
                   options={effortOptions}
                   heading="Thinking effort"
                   onChange={(v) => updateSettings({ effort: v })}
@@ -178,8 +212,8 @@ export function Composer({
               )}
             </>
           )}
-          <div className="ml-1.5">
-            {running ? (
+          <div className="ml-1.5 flex shrink-0 items-center gap-1.5">
+            {running && (
               <button
                 type="button"
                 onClick={onStop}
@@ -189,13 +223,14 @@ export function Composer({
               >
                 <Square size={11} fill="currentColor" strokeWidth={0} />
               </button>
-            ) : (
+            )}
+            {(!running || canSend) && (
               <button
                 type="button"
                 onClick={submit}
                 disabled={!canSend}
-                aria-label="Send"
-                data-tip={settings?.sendWithEnter ? 'Send (Enter)' : 'Send (Ctrl+Enter)'}
+                aria-label={running ? 'Send when Claude is done' : 'Send'}
+                data-tip={running ? 'Send when Claude is done' : settings?.sendWithEnter ? 'Send (Enter)' : 'Send (Ctrl+Enter)'}
                 className={cx(
                   'inline-flex h-8 w-8 items-center justify-center rounded-md transition-[background-color,color,transform,box-shadow] duration-150 active:scale-95',
                   canSend
@@ -210,7 +245,7 @@ export function Composer({
         </div>
       </div>
       <p id="composer-hint" className="mt-2 text-center text-2xs text-faint max-[900px]:hidden">
-        {sendHint}. Claude can make mistakes, so check its work.
+        {running ? `${sendHint}.` : `${sendHint}${project ? ', @ mentions a file' : ''}. Claude can make mistakes, so check its work.`}
       </p>
     </div>
   );

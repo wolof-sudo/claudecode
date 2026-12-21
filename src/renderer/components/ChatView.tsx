@@ -1,7 +1,7 @@
 import { ArrowDown, Folder, FolderPlus, KeyRound, MessageSquare, Upload } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
-import { addProject, newChat, openSettings, send, stop, useStore } from '../store';
+import { addAttachments, addProject, draftKey, getState, newChat, openSettings, resend, stop, submit, useStore } from '../store';
 import { Composer } from './Composer';
 import { AssistantMessage, UserMessage } from './Message';
 import { PermissionCard } from './PermissionCard';
@@ -37,7 +37,6 @@ export function ChatView() {
   const running = useStore((s) => (s.currentId ? !!s.running[s.currentId] : false));
   const permissionsAll = useStore((s) => s.permissions);
   const auth = useStore((s) => s.auth);
-  const [attachments, setAttachments] = useState<string[]>([]);
   const [dragging, setDragging] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
   const scroller = useRef<HTMLDivElement>(null);
@@ -56,13 +55,24 @@ export function ChatView() {
   useEffect(() => {
     stick.current = true;
     setAtBottom(true);
-    setAttachments([]);
   }, [currentId]);
 
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   });
+
+  // The message box grows (long text, files, waiting messages) without this component
+  // rendering again; stay at the bottom then, too.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [currentId]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -79,20 +89,18 @@ export function ChatView() {
     dragDepth.current = 0;
     setDragging(false);
     const paths = [...e.dataTransfer.files].map((f) => api.files.pathFor(f)).filter(Boolean);
-    if (paths.length) setAttachments((a) => [...new Set([...a, ...paths])].slice(0, 20));
+    if (paths.length) addAttachments(draftKey(getState()), paths);
   };
 
   const composer = (
     <Composer
       onSend={(t, a) => {
         stick.current = true;
-        void send(t, a);
+        submit(t, a);
       }}
       running={running}
       onStop={() => currentId && void stop(currentId)}
-      projectName={project?.name ?? null}
-      attachments={attachments}
-      setAttachments={setAttachments}
+      project={project}
       autoFocusKey={`${currentId}-${draftProjectId}`}
       disabledReason={disabledReason}
     />
@@ -191,7 +199,7 @@ export function ChatView() {
               <div className="mx-auto max-w-[740px] px-6 pb-10 pt-6 max-[900px]:px-4">
                 {messages.map((m, i) =>
                   m.role === 'user' ? (
-                    <UserMessage key={m.id} message={m} canEdit={!running} canRestore={!running && !!conv?.projectId && !!m.sdkUuid} onEdit={(text) => void send(text, (m.attachments ?? []).map((a) => a.path), m.id)} />
+                    <UserMessage key={m.id} message={m} canEdit={!running} canRestore={!running && !!conv?.projectId && !!m.sdkUuid} onEdit={resend} />
                   ) : (
                     <AssistantMessage
                       key={m.id}
@@ -201,11 +209,7 @@ export function ChatView() {
                       meta={m.meta}
                       onRegenerate={
                         !running && m.id === lastAssistantId && lastUserIdx >= 0 && lastUserIdx < i
-                          ? () => {
-                              const u = messages[lastUserIdx];
-                              const text = u.blocks.map((b) => (b.type === 'text' ? b.text : '')).join('');
-                              void send(text, (u.attachments ?? []).map((a) => a.path), u.id);
-                            }
+                          ? () => resend(messages[lastUserIdx])
                           : undefined
                       }
                     />

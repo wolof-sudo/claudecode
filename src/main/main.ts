@@ -1,5 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, type IpcMainInvokeEvent } from 'electron';
-import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, Notification, screen, shell, type IpcMainInvokeEvent } from 'electron';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { z } from 'zod';
@@ -11,9 +12,11 @@ import { Store } from './db.js';
 import { deleteExtension, listExtensions, readHooks, saveAgent, saveCommand, saveSkill, writeHooks } from './extensions.js';
 import * as S from './ipcSchemas.js';
 import { listMcpServers, loginMcpServer, logoutMcpServer, removeMcpServer, saveMcpServer } from './mcp.js';
+import { notificationFor } from './notifications.js';
 import { PluginManager } from './plugins.js';
 import { listProjectFiles, readClaudeMd, readProjectFile, writeClaudeMd } from './projects.js';
 import { fingerprintProject, reviewProject } from './trust.js';
+import { parseWindowState, placeWindow } from './windowState.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
@@ -62,8 +65,18 @@ function init() {
     confirmProjectTrust,
   );
   plugins = new PluginManager(() => auth.childEnv());
+  try {
+    // pasted images that were never sent; sent ones were copied into their chat
+    rmSync(pastedDir(), { recursive: true, force: true });
+  } catch {
+    /* best effort */
+  }
   applyTheme(store.getSettings().theme);
   registerIpc();
+  nativeTheme.on('updated', () => {
+    if (win && process.platform !== 'darwin') win.setTitleBarOverlay(overlayColors());
+    win?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1a1c1d' : '#f8f9f8');
+  });
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -120,19 +133,16 @@ function applyTheme(theme: AppSettings['theme']) {
 }
 
 function createWindow() {
-  const saved = (() => {
-    try {
-      return JSON.parse(store.getKv('windowState') ?? 'null') as { x?: number; y?: number; width: number; height: number; maximized?: boolean } | null;
-    } catch {
-      return null;
-    }
-  })();
+  const saved = placeWindow(
+    parseWindowState(store.getKv('windowState')),
+    screen.getAllDisplays().map((d) => d.workArea),
+  );
 
   win = new BrowserWindow({
-    width: saved?.width ?? 1240,
-    height: saved?.height ?? 820,
-    x: saved?.x,
-    y: saved?.y,
+    width: saved.width,
+    height: saved.height,
+    x: saved.x,
+    y: saved.y,
     minWidth: 760,
     minHeight: 520,
     show: false,
@@ -149,7 +159,7 @@ function createWindow() {
       spellcheck: true,
     },
   });
-  if (saved?.maximized) win.maximize();
+  if (saved.maximized) win.maximize();
 
   win.once('ready-to-show', () => win?.show());
   const saveState = () => {
@@ -160,9 +170,13 @@ function createWindow() {
   win.on('close', saveState);
   win.on('closed', () => (win = null));
 
-  nativeTheme.on('updated', () => {
-    if (win && process.platform !== 'darwin') win.setTitleBarOverlay(overlayColors());
-    win?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1a1c1d' : '#f8f9f8');
+  win.on('focus', () => win?.flashFrame(false));
+  // a crashed renderer leaves an empty window; running turns live in this process and go on
+  let reloads = 0;
+  win.webContents.on('render-process-gone', (_e, d) => {
+    if (d.reason === 'clean-exit' || quitting) return;
+    agent.diag.add({ level: 'error', source: 'app', text: `The window crashed (${d.reason}) and was reloaded.` });
+    if (reloads++ < 3) win?.webContents.reload();
   });
 
   if (DEV_URL) void win.loadURL(DEV_URL);
@@ -220,7 +234,36 @@ async function confirmProjectTrust(projectPath: string, review: TrustReview): Pr
 
 function sendEvent(e: AgentEvent) {
   win?.webContents.send('agent:event', e);
+  notify(e);
 }
+
+/** Tells the user that Claude finished or is waiting, but only while they are doing something else. */
+function notify(e: AgentEvent) {
+  if (!win || win.isFocused() || quitting) return;
+  if (e.kind !== 'permission' && e.kind !== 'turn-end') return;
+  if (!store.getSettings().notifications) return;
+  const n = notificationFor(e, (cid) => store.getConversation(cid)?.title);
+  if (!n) return;
+  win.flashFrame(true);
+  if (!Notification.isSupported()) return;
+  const note = new Notification({ title: n.title, body: n.body });
+  shownNotifications.add(note); // a collected Notification object loses its click handler
+  const forget = () => shownNotifications.delete(note);
+  note.on('click', () => {
+    forget();
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    sendEvent({ kind: 'open-conversation', conversationId: n.conversationId });
+  });
+  note.on('close', forget);
+  note.on('failed', forget);
+  note.show();
+}
+const shownNotifications = new Set<Notification>();
+
+const pastedDir = () => path.join(app.getPath('userData'), 'attachments', '_pasted');
 
 // ------------------------------------------------------------------- IPC
 type Handler<T extends z.ZodTypeAny> = (args: z.infer<T>, ev: IpcMainInvokeEvent) => unknown;
@@ -315,7 +358,7 @@ function registerIpc() {
   handle('conv:create', id.nullable(), (projectId) => store.createConversation(projectId));
   handle(
     'conv:update',
-    z.object({ id, patch: z.object({ title: z.string().min(1).max(200), starred: z.boolean() }).partial() }),
+    z.object({ id, patch: S.conversationPatch }),
     ({ id, patch }) => store.updateConversation(id, patch),
   );
   handle('conv:delete', id, (cid) => {
@@ -333,7 +376,7 @@ function registerIpc() {
     (payload) => agent.send(payload),
   );
   handle('agent:stop', id, (cid) => agent.stop(cid));
-  handle('agent:running', none, () => agent.runningIds());
+  handle('agent:live', none, () => agent.liveStates());
   handle('agent:permission', S.permissionAnswer, ({ requestId, ...answer }) => agent.answerPermission(requestId, answer));
   handle('agent:inspect', S.inspectQuery, ({ projectId, force }) => agent.inspect(projectId, force));
   handle('agent:rewind', S.rewindQuery, ({ conversationId, messageId, dryRun }) => agent.rewindFiles(conversationId, messageId, dryRun));
@@ -346,6 +389,15 @@ function registerIpc() {
   handle('dialog:pickFiles', none, async () => {
     const r = await dialog.showOpenDialog(win!, { title: 'Attach files', properties: ['openFile', 'multiSelections'] });
     return r.canceled ? [] : r.filePaths.filter((p) => existsSync(p) && statSync(p).isFile());
+  });
+  handle('files:savePasted', S.pastedFile, ({ name, data }) => {
+    // the name comes from the clipboard: keep only a harmless file name, in a folder of its own
+    const safe = path.win32.basename(path.posix.basename(name)).replace(/[^\p{L}\p{N}._ -]/gu, '_').replace(/^\.+|[. ]+$/g, '').slice(-100) || 'pasted-file';
+    const dir = path.join(pastedDir(), randomUUID());
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, safe);
+    writeFileSync(file, data, { flag: 'wx' });
+    return file;
   });
   handle('shell:openExternal', z.string().url().max(2000), (url) => {
     if (!/^https:\/\//i.test(url)) throw new Error('Only https links can be opened');

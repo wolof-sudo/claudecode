@@ -111,7 +111,7 @@ The model is mocked in all tests. That proves Atelier ↔ SDK ↔ Claude Code wi
 | Changes made by terminal commands | no (Claude Code does not track them) | PreToolUse/PostToolUse hooks | listed in the Changes panel and under the command (created / changed / deleted / moved) | S: D, F: R4, unit: shellTracker | **FULLY** on Linux; Windows cmd/PowerShell covered by unit tests on the Windows runner | Background commands, files > 2 MB and skipped folders (node_modules, .git …) are not covered. |
 | Rewind conversation | yes | `resumeSessionAt` | edit + resend replaces history | A | **FULLY** |
 | Background tasks | yes | `task_*` messages, `stopTask` | notices | — | PARTIALLY | No task list / stop button. |
-| Attachments (files, images, PDFs) | yes | prompt content | paperclip, paste, drop | A (files) | PARTIALLY | Image/PDF content not tested with the mock. |
+| Attachments (files, images, PDFs) | yes | prompt content | paperclip, paste (also screenshots), drop | A (files) | PARTIALLY | Image/PDF content not tested with the mock. |
 | Web search / fetch | yes | built-in tools | allowed by the "network" policy | — | NOT VERIFIED (needs real network/model) |
 | Git | yes | Bash | changes panel shows diffs | A | PARTIALLY | No git UI beyond diffs. |
 | Terminal | yes | Bash/PowerShell tools | command output in activity; "open Claude Code in a terminal" | A | PARTIALLY |
