@@ -54,6 +54,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Download the Electron binary (electron installs it lazily)
+        run: node node_modules/electron/install.js
       - name: Unit tests on Windows (paths, junctions, front matter, env)
         run: npm run test:unit
       - run: npm run build

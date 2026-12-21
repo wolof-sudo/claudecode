@@ -54,7 +54,9 @@ const electron = (await import('electron')).default;
 const args = ['--no-sandbox', '--password-store=basic', `dist-test/${name}.e2e.mjs`];
 const cmd = process.platform === 'linux' && !process.env.DISPLAY ? 'xvfb-run' : electron;
 const child = spawn(cmd, cmd === 'xvfb-run' ? ['-a', electron, ...args] : args, { stdio: 'inherit', env });
-child.on('exit', (code) => {
+child.on('error', (e) => console.error(`could not start Electron: ${e.message}`));
+child.on('exit', (code, signal) => {
+  if (code !== 0) console.error(`Electron exited with code ${code}${signal ? ` (${signal})` : ''}`);
   mock.kill();
   try {
     rmSync(home, { recursive: true, force: true });
