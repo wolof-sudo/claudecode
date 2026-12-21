@@ -151,6 +151,11 @@ export function DiffView({ change, maxHeight = 420 }: { change: FileChange; maxH
   );
 }
 
+/** File changes of a tool call: the edit of a file tool, or what a terminal command changed. */
+export function toolChanges(t: ToolBlock): FileChange[] {
+  return t.changes?.length ? t.changes : t.change ? [t.change] : [];
+}
+
 export function ChangeStat({ change }: { change: FileChange }) {
   return (
     <span className="shrink-0 font-mono text-2xs tabular">
@@ -247,6 +252,19 @@ function ToolDetails({ t }: { t: ToolBlock }) {
         </Pane>
       )}
       {t.result && !(t.change && t.status === 'done') && <Output text={t.result} tone={failed ? 'bad' : undefined} />}
+      {isCmd && t.changes && t.changes.length > 0 && (
+        <Pane title={`Files changed (${t.changes.length})`}>
+          <ul className="space-y-0.5 px-3 pb-2.5 text-xs">
+            {t.changes.map((c) => (
+              <li key={c.path} className="flex min-w-0 items-center gap-2">
+                <span className="w-14 shrink-0 text-faint">{c.renamedFrom ? 'Moved' : c.renamedTo ? 'Moved' : c.kind === 'added' ? 'Created' : c.kind === 'deleted' ? 'Deleted' : 'Changed'}</span>
+                <span className="min-w-0 truncate font-mono text-fg/90">{c.renamedTo ? `${c.path} → ${c.renamedTo}` : c.path}</span>
+                <ChangeStat change={c} />
+              </li>
+            ))}
+          </ul>
+        </Pane>
+      )}
     </div>
   );
 }

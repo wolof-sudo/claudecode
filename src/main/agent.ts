@@ -45,10 +45,13 @@ import type { Auth } from './auth.js';
 import { claudeExecutablePath } from './claudeBinary.js';
 import type { Store } from './db.js';
 import { Diagnostics } from './diagnostics.js';
+import { BlobStore, ShellTracker, restoreShellChanges, type ShellChange } from './shellTracker.js';
 import { fingerprintProject, reviewProject, TrustStore } from './trust.js';
 
 const EDIT_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'];
 const TERMINAL_TOOLS = ['Bash', 'PowerShell', 'BashOutput', 'KillShell', 'KillBash'];
+/** tools that run commands which can change files outside Claude Code's checkpoints */
+const SHELL_TOOLS = ['Bash', 'PowerShell'];
 const NETWORK_TOOLS = ['WebFetch', 'WebSearch'];
 /** Tools that are always shown to the user, whatever the permission policy says. */
 const INTERACTIVE_TOOLS = ['AskUserQuestion', 'ExitPlanMode'];
@@ -89,6 +92,7 @@ export class AgentManager {
   private pending = new Map<string, PendingPermission>();
   private modelCache: { at: number; models: ModelOption[]; account: Record<string, unknown> | null } | null = null;
   private inspectCache = new Map<string, InspectResult>();
+  private shellTrackers = new Map<string, ShellTracker>();
   readonly trust: TrustStore;
   readonly diag: Diagnostics;
 
@@ -462,9 +466,23 @@ export class AgentManager {
   }
 
   /** Deletes what Atelier stored for a chat outside the database (attachments, scratch folder, grants). */
+  private shellHistoryDir(conversationId: string) {
+    return path.join(this.paths.scratch, '.shell-history', conversationId);
+  }
+
+  private shellTracker(conversationId: string, root: string) {
+    let t = this.shellTrackers.get(conversationId);
+    if (!t) {
+      t = new ShellTracker(root, new BlobStore(this.shellHistoryDir(conversationId)));
+      this.shellTrackers.set(conversationId, t);
+    }
+    return t;
+  }
+
   cleanupConversation(conversationId: string) {
     this.clearChatGrants(conversationId);
-    for (const dir of [path.join(this.paths.attachments, conversationId), path.join(this.paths.scratch, conversationId)]) {
+    this.shellTrackers.delete(conversationId);
+    for (const dir of [path.join(this.paths.attachments, conversationId), path.join(this.paths.scratch, conversationId), this.shellHistoryDir(conversationId)]) {
       try {
         rmSync(dir, { recursive: true, force: true });
       } catch {
@@ -478,32 +496,70 @@ export class AgentManager {
    * message, using Claude Code's own file checkpoints (rewindFiles). With
    * dryRun it only reports what would change.
    */
-  async rewindFiles(conversationId: string, messageId: string, dryRun: boolean) {
+  async rewindFiles(conversationId: string, messageId: string, dryRun: boolean): Promise<{ canRewind: boolean; error?: string; filesChanged?: string[]; insertions?: number; deletions?: number }> {
     if (this.running.has(conversationId)) throw new Error('Stop Claude before restoring files.');
     const conv = this.store.getConversation(conversationId);
     if (!conv?.sessionId) throw new Error('This chat has no Claude Code session yet.');
     const project = conv.projectId ? this.store.getProject(conv.projectId) : null;
     if (!project || !existsSync(project.path)) throw new Error('Files can only be restored in project chats.');
     const msg = this.store.getMessage(messageId);
-    if (!msg || msg.conversationId !== conversationId || msg.role !== 'user' || !msg.sdkUuid) throw new Error('This message has no checkpoint.');
-    const { q, ac } = this.idleQuery({
-      cwd: project.path,
-      env: await this.auth.childEnv(),
-      resume: conv.sessionId,
-      enableFileCheckpointing: true,
-      // no settings: restoring files must not run hooks or start servers
-      settingSources: [],
-    });
-    try {
-      const r = await withTimeout(q.rewindFiles(msg.sdkUuid, { dryRun }), 60_000);
-      if (!dryRun && r.canRewind) {
-        this.diag.add({ level: 'info', source: 'app', conversationId, text: `Restored ${r.filesChanged?.length ?? 0} file(s) to their state before a message` });
+    if (!msg || msg.conversationId !== conversationId || msg.role !== 'user') throw new Error('This message has no checkpoint.');
+
+    // changes made by shell commands after this message, oldest first (audit D)
+    const msgs = this.store.listMessages(conversationId);
+    const idx = msgs.findIndex((m) => m.id === messageId);
+    const shell: ShellChange[] = msgs
+      .slice(idx + 1)
+      .filter((m) => m.role === 'assistant')
+      .flatMap((m) => m.blocks.flatMap((b) => (b.type === 'tool' && b.changes ? b.changes : [])))
+      .filter((c) => 'before' in c);
+    const blobs = new BlobStore(this.shellHistoryDir(conversationId));
+    const shellPlan = restoreShellChanges(project.path, blobs, shell, true);
+
+    // changes made by Claude Code's file tools: its own checkpoints
+    let cc: { canRewind: boolean; error?: string; filesChanged?: string[]; insertions?: number; deletions?: number } = { canRewind: false, error: 'This message has no checkpoint.' };
+    const runCc = async (dry: boolean) => {
+      if (!msg.sdkUuid) return cc;
+      const { q, ac } = this.idleQuery({
+        cwd: project.path,
+        env: await this.auth.childEnv(),
+        resume: conv.sessionId!,
+        enableFileCheckpointing: true,
+        // no settings: restoring files must not run hooks or start servers
+        settingSources: [],
+      });
+      try {
+        return await withTimeout(q.rewindFiles(msg.sdkUuid, { dryRun: dry }), 60_000);
+      } finally {
+        ac.abort();
       }
-      return r;
-    } finally {
-      ac.abort();
+    };
+    cc = await runCc(true);
+
+    if (!dryRun) {
+      // shell changes first, then Claude Code's checkpoints: for a file Claude
+      // edited and a command then deleted, the checkpoint holds the older state
+      if (shellPlan.restored.length) restoreShellChanges(project.path, blobs, shell, false);
+      if (cc.canRewind) cc = await runCc(false);
+      this.shellTrackers.delete(conversationId); // its view of the files is stale now
     }
+    const files = new Set((cc.canRewind ? cc.filesChanged ?? [] : []).map((f) => path.resolve(project.path, f)));
+    for (const rel of shellPlan.restored) files.add(path.resolve(project.path, rel));
+    const canRewind = cc.canRewind || shellPlan.restored.length > 0;
+    const result = {
+      canRewind,
+      error: canRewind ? undefined : cc.error,
+      filesChanged: [...files],
+      insertions: cc.canRewind ? cc.insertions : 0,
+      deletions: cc.canRewind ? cc.deletions : 0,
+      notRestorable: shellPlan.skipped,
+    };
+    if (!dryRun && canRewind) {
+      this.diag.add({ level: 'info', source: 'app', conversationId, text: `Restored ${files.size} file(s) to their state before a message${shellPlan.skipped.length ? ` (${shellPlan.skipped.length} could not be restored)` : ''}` });
+    }
+    return result;
   }
+
 
   private copyAttachments(conversationId: string, sources: string[]): Attachment[] {
     if (!sources.length) return [];
@@ -563,6 +619,30 @@ export class AgentManager {
     };
     const findTool = (id: string) => blocks.find((b): b is Extract<Block, { type: 'tool' }> => b.type === 'tool' && b.id === id);
 
+    const tracker = isCoding ? this.shellTracker(conv.id, cwd) : null;
+    const shellPre: HookCallback = async (input) => {
+      if (input.hook_event_name !== 'PreToolUse' || !tracker) return {};
+      try {
+        tracker.before(input.tool_use_id);
+      } catch (e) {
+        this.diag.add({ level: 'warn', source: 'app', conversationId: conv.id, text: `Could not scan the project before a command: ${(e as Error).message}` });
+      }
+      return {};
+    };
+    const shellPost: HookCallback = async (input) => {
+      if ((input.hook_event_name !== 'PostToolUse' && input.hook_event_name !== 'PostToolUseFailure') || !tracker) return {};
+      try {
+        const changes = tracker.after(input.tool_use_id);
+        const tool = findTool(input.tool_use_id);
+        if (tool && changes.length) {
+          tool.changes = changes;
+          snapshot();
+        }
+      } catch (e) {
+        this.diag.add({ level: 'warn', source: 'app', conversationId: conv.id, text: `Could not scan the project after a command: ${(e as Error).message}` });
+      }
+      return {};
+    };
     const preHook: HookCallback = async (input) => {
       if (input.hook_event_name !== 'PreToolUse') return {};
       const fp = filePathOf(input.tool_input);
@@ -640,8 +720,15 @@ export class AgentManager {
       enableFileCheckpointing: isCoding,
       hooks: isCoding
         ? {
-            PreToolUse: [{ matcher: EDIT_TOOLS.join('|'), hooks: [preHook] }],
-            PostToolUse: [{ matcher: EDIT_TOOLS.join('|'), hooks: [postHook] }],
+            PreToolUse: [
+              { matcher: EDIT_TOOLS.join('|'), hooks: [preHook] },
+              { matcher: SHELL_TOOLS.join('|'), hooks: [shellPre] },
+            ],
+            PostToolUse: [
+              { matcher: EDIT_TOOLS.join('|'), hooks: [postHook] },
+              { matcher: SHELL_TOOLS.join('|'), hooks: [shellPost] },
+            ],
+            PostToolUseFailure: [{ matcher: SHELL_TOOLS.join('|'), hooks: [shellPost] }],
           }
         : undefined,
       stderr: (d) => {

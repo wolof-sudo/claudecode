@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import type { FileChange } from '../../shared/types';
 import { api } from '../api';
 import { setState, useStore } from '../store';
-import { ChangeStat, DiffView } from './Activity';
+import { ChangeStat, DiffView, toolChanges } from './Activity';
 import { MascotEmpty } from './mascot/MascotParts';
 import { IconButton, cx } from './ui';
 
@@ -32,8 +32,8 @@ export function ChangesPanel() {
     const m = new Map<string, Agg>();
     const all = [...(messages ?? []).flatMap((x) => x.blocks), ...(live?.blocks ?? [])];
     for (const b of all) {
-      if (b.type !== 'tool' || !b.change) continue;
-      const c = b.change;
+      if (b.type !== 'tool') continue;
+      for (const c of toolChanges(b)) {
       const cur = m.get(c.path);
       if (!cur) m.set(c.path, { path: c.path, kind: c.kind, additions: c.additions, deletions: c.deletions, edits: [c] });
       else {
@@ -41,6 +41,7 @@ export function ChangesPanel() {
         cur.deletions += c.deletions;
         cur.edits.push(c);
         cur.kind = cur.kind === 'added' && c.kind !== 'deleted' ? 'added' : c.kind;
+      }
       }
     }
     return [...m.values()];
@@ -69,7 +70,7 @@ export function ChangesPanel() {
         </IconButton>
       </div>
       <p className="px-4 pb-3 text-xs leading-snug text-faint">
-        Edits made with Claude’s file tools in this chat. Files changed through shell commands, for example deleted or moved, are not listed.
+        Files changed in this chat by Claude’s file tools and by its terminal commands (created, changed, deleted or moved). Folders like node_modules and .git are not watched.
       </p>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto border-t border-line px-2 pb-4 pt-2">
         {files.length === 0 && <MascotEmpty state="sleeping" title="No file changes yet." size={36} />}

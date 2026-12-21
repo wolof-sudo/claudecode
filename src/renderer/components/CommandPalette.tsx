@@ -29,7 +29,7 @@ export function CommandPalette() {
   const projects = useStore((s) => s.projects);
   const currentId = useStore((s) => s.currentId);
   const settings = useStore((s) => s.settings);
-  const hasChanges = useStore((s) => !!s.currentId && !!s.messages[s.currentId]?.some((m) => m.blocks.some((b) => b.type === 'tool' && b.change)));
+  const hasChanges = useStore((s) => !!s.currentId && !!s.messages[s.currentId]?.some((m) => m.blocks.some((b) => b.type === 'tool' && (!!b.change || !!b.changes?.length))));
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [sel, setSel] = useState(0);

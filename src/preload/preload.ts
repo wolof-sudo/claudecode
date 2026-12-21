@@ -78,7 +78,7 @@ const api = {
     answer: (a: PermissionAnswer) => inv<boolean>('agent:permission', a),
     inspect: (projectId: Pid, force = false) => inv<InspectResult>('agent:inspect', { projectId, force }),
     rewind: (conversationId: string, messageId: string, dryRun: boolean) =>
-      inv<{ canRewind: boolean; error?: string; filesChanged?: string[]; insertions?: number; deletions?: number }>('agent:rewind', { conversationId, messageId, dryRun }),
+      inv<{ canRewind: boolean; error?: string; filesChanged?: string[]; insertions?: number; deletions?: number; notRestorable?: string[] }>('agent:rewind', { conversationId, messageId, dryRun }),
     chatGrants: (conversationId: string) => inv<{ rules: string[]; dirs: string[] }>('agent:chatGrants', conversationId),
     clearChatGrants: (conversationId: string) => inv<void>('agent:clearChatGrants', conversationId),
     onEvent: (cb: (e: AgentEvent) => void) => {

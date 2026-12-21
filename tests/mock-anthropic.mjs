@@ -76,6 +76,7 @@ function plan(body) {
   // Extra triggers used by tests/audit.e2e.ts
   if (/ENV_CMD/.test(t)) return { kind: 'tool', name: 'Bash', input: { command: 'echo "KEYPREFIX=$(printenv ANTHROPIC_API_KEY | cut -c1-11)"', description: 'Print env' } };
   if (/NODE_CMD/.test(t)) return { kind: 'tool', name: 'Bash', input: { command: 'node -e "console.log(6*7)"', description: 'Run node' } };
+  if (/MOVE_CMD/.test(t)) return { kind: 'tool', name: 'Bash', input: { command: 'mv notes/hello.txt notes/moved.txt && echo moved', description: 'Move a file' } };
   if (/DEL_CMD/.test(t)) return { kind: 'tool', name: 'Bash', input: { command: 'rm notes/hello.txt && echo deleted', description: 'Delete a file' } };
   const outside = /OUTSIDE_WRITE (\S+)/.exec(t);
   if (outside) return { kind: 'tool', name: 'Write', input: { file_path: outside[1], content: 'written outside the project\n' } };

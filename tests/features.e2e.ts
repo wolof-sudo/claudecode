@@ -198,6 +198,16 @@ app.whenReady().then(async () => {
       check('R2 dry run changes nothing', readFileSync(file, 'utf8') === edited);
       const real = await agent.rewindFiles(c.id, userMessage.id, false);
       check('R3 restore puts the file back to before the message', real.canRewind && readFileSync(file, 'utf8') === before && before !== edited, JSON.stringify(readFileSync(file, 'utf8')));
+
+      // shell changes (audit D): a move through a terminal command is tracked and can be undone
+      const moved = path.join(clean, 'notes', 'moved.txt');
+      const { userMessage: mv } = await agent.send({ ...base, conversationId: c.id, text: 'MOVE_CMD' });
+      const rm = await untilEnd(c.id);
+      const mt = rm.end.message.blocks.find((b) => b.type === 'tool');
+      const mch = mt?.type === 'tool' ? (mt.changes ?? []).map((x) => `${x.kind}:${x.path}${x.renamedFrom ? `<${x.renamedFrom}` : ''}`) : [];
+      check('R4 a file moved by a shell command shows up as a move', existsSync(moved) && mch.includes('added:notes/moved.txt<notes/hello.txt') && mch.includes('deleted:notes/hello.txt'), JSON.stringify(mch));
+      const back = await agent.rewindFiles(c.id, mv.id, false);
+      check('R5 restoring undoes the shell move', back.canRewind && !existsSync(moved) && readFileSync(file, 'utf8') === before, JSON.stringify(back).slice(0, 160));
     }
 
     if (want('parallel')) {

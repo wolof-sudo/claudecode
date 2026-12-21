@@ -54,6 +54,11 @@ export interface FileChange {
   diff: string;
   additions: number;
   deletions: number;
+  /** shell changes only: content before the command (blob id), null = did not exist, missing = not kept */
+  before?: string | null;
+  /** shell changes only: the file was moved (same content at another path) */
+  renamedFrom?: string;
+  renamedTo?: string;
 }
 
 export type Block =
@@ -68,6 +73,8 @@ export type Block =
       status: 'running' | 'done' | 'error' | 'denied';
       result?: string;
       change?: FileChange;
+      /** files changed by a shell command (scanned before/after, see shellTracker.ts) */
+      changes?: FileChange[];
     };
 
 export interface Attachment {

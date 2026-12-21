@@ -61,10 +61,11 @@ export function RestoreFilesButton({ conversationId, messageId }: { conversation
         return;
       }
       const files = preview.filesChanged ?? [];
+      const lost = preview.notRestorable ?? [];
       const list = files.slice(0, 12).join('\n') + (files.length > 12 ? `\n… and ${files.length - 12} more` : '');
       const ok = await askConfirm({
         title: 'Restore files to before this message?',
-        body: `${files.length} file${files.length === 1 ? '' : 's'} will be put back (${preview.insertions ?? 0} insertions and ${preview.deletions ?? 0} deletions undone):\n${list}\n\nOnly edits Claude made with its file tools are restored. Changes made by shell commands are not. The chat stays as it is.`,
+        body: `${files.length} file${files.length === 1 ? '' : 's'} will be put back (${preview.insertions ?? 0} insertions and ${preview.deletions ?? 0} deletions undone):\n${list}${lost.length ? `\n\nCannot be restored (too large, or behind a link): ${lost.slice(0, 6).join(', ')}${lost.length > 6 ? ' …' : ''}` : ''}\n\nEdits by Claude's file tools and files its terminal commands created, changed, deleted or moved are put back. Folders like node_modules and .git are not covered. The chat stays as it is.`,
         confirmLabel: 'Restore files',
         danger: true,
       });

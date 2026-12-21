@@ -140,10 +140,13 @@ app.whenReady().then(async () => {
 
     // D. File deleted through a shell command appears in change tracking
     writeFileSync(path.join(clean, 'notes', 'hello.txt'), 'x\n');
-    await agent.send({ ...base, conversationId: cc.id, text: 'DEL_CMD' });
+    const { userMessage: delMsg } = await agent.send({ ...base, conversationId: cc.id, text: 'DEL_CMD' });
     const d = await untilEnd(cc.id);
     const dt = tool(d.end);
-    check('D  shell deletion is tracked as a file change', !existsSync(path.join(clean, 'notes', 'hello.txt')) && dt?.type === 'tool' && !!dt.change, `deleted=${!existsSync(path.join(clean, 'notes', 'hello.txt'))}`);
+    const delChange = dt?.type === 'tool' ? (dt.changes ?? []).find((x) => x.path === 'notes/hello.txt') : undefined;
+    check('D  shell deletion is tracked as a file change', !existsSync(path.join(clean, 'notes', 'hello.txt')) && delChange?.kind === 'deleted', `deleted=${!existsSync(path.join(clean, 'notes', 'hello.txt'))} changes=${JSON.stringify(dt?.type === 'tool' ? dt.changes?.map((x) => `${x.kind}:${x.path}`) : null)}`);
+    const dRestore = await agent.rewindFiles(cc.id, delMsg.id, false);
+    check('D2 the deleted file can be restored', dRestore.canRewind && existsSync(path.join(clean, 'notes', 'hello.txt')) && readFileSync(path.join(clean, 'notes', 'hello.txt'), 'utf8') === 'x\n', JSON.stringify(dRestore).slice(0, 160));
 
     // E. Write outside the project folder asks first
     const outsideFile = path.join(root, 'outside', 'x.txt');

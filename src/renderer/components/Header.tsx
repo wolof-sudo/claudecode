@@ -48,8 +48,8 @@ export function Header() {
   const auth = useStore((s) => s.auth);
   const changesOpen = useStore((s) => s.changesOpen);
   const running = useStore((s) => (s.currentId ? !!s.running[s.currentId] : false));
-  const hasChanges = useStore((s) => !!s.currentId && !!s.messages[s.currentId]?.some((m) => m.blocks.some((b) => b.type === 'tool' && b.change)));
-  const liveChanges = useStore((s) => !!s.currentId && !!s.live[s.currentId]?.blocks.some((b) => b.type === 'tool' && b.change));
+  const hasChanges = useStore((s) => !!s.currentId && !!s.messages[s.currentId]?.some((m) => m.blocks.some((b) => b.type === 'tool' && (!!b.change || !!b.changes?.length))));
+  const liveChanges = useStore((s) => !!s.currentId && !!s.live[s.currentId]?.blocks.some((b) => b.type === 'tool' && (!!b.change || !!b.changes?.length)));
   const project = projects.find((p) => p.id === (conv ? conv.projectId : draftProject));
   const win = window.atelier.platform === 'win32' || window.atelier.platform === 'linux';
 
