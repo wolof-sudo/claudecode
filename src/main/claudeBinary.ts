@@ -1,7 +1,7 @@
 // Locates the unmodified Claude Code binary that ships with the Agent SDK
 // (@anthropic-ai/claude-agent-sdk-<platform>-<arch>) and runs CLI commands with it.
 import { app } from 'electron';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -35,16 +35,40 @@ export function runClaude(
   args: string[],
   env: NodeJS.ProcessEnv,
   timeoutMs = 30_000,
+  opts: { cwd?: string; input?: string } = {},
 ): Promise<{ stdout: string; stderr: string; code: number }> {
   return new Promise((resolve) => {
-    execFile(
-      claudeExecutablePath(),
-      args,
-      { env, timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
-      (err, stdout, stderr) => {
-        const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? Number((err as { code: number }).code) : 1) : 0;
-        resolve({ stdout: String(stdout), stderr: String(stderr || (err && !stdout ? err.message : '')), code });
-      },
-    );
+    let stdout = '';
+    let stderr = '';
+    let done = false;
+    const finish = (code: number, extra = '') => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ stdout, stderr: stderr + extra, code });
+    };
+    let child;
+    try {
+      // No shell: arguments are passed as an array, never interpolated.
+      child = spawn(claudeExecutablePath(), args, { env, cwd: opts.cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    } catch (e) {
+      resolve({ stdout: '', stderr: (e as Error).message, code: 1 });
+      return;
+    }
+    const timer = setTimeout(() => {
+      child.kill();
+      finish(124, `\nTimed out after ${Math.round(timeoutMs / 1000)} s`);
+    }, timeoutMs);
+    const cap = 8 * 1024 * 1024;
+    child.stdout.on('data', (d: Buffer) => {
+      if (stdout.length < cap) stdout += d.toString('utf8');
+    });
+    child.stderr.on('data', (d: Buffer) => {
+      if (stderr.length < cap) stderr += d.toString('utf8');
+    });
+    child.on('error', (e) => finish(1, e.message));
+    child.on('close', (code) => finish(code ?? 1));
+    child.stdin.on('error', () => undefined);
+    child.stdin.end(opts.input ?? '');
   });
 }

@@ -1,6 +1,10 @@
 // Small global store (useSyncExternalStore) that mirrors main-process state.
 import { useSyncExternalStore } from 'react';
 import type {
+  DiagEntry,
+  InspectResult,
+  PermissionAnswer,
+  TrustState,
   AgentEvent,
   AppSettings,
   AuthStatus,
@@ -39,6 +43,23 @@ export interface State {
   settingsSection: string;
   changesOpen: boolean;
   toast: string | null;
+  /** trust state per project id */
+  trust: Record<string, TrustState | undefined>;
+  /** bumped whenever trust or extension configuration changes */
+  configVersion: number;
+  /** live Claude Code setup per project ('' = plain chats) */
+  inspect: Record<string, InspectResult | undefined>;
+  diagnostics: DiagEntry[];
+  paletteOpen: boolean;
+  confirm: ConfirmRequest | null;
+}
+
+export interface ConfirmRequest {
+  title: string;
+  body?: string;
+  confirmLabel: string;
+  danger?: boolean;
+  resolve: (ok: boolean) => void;
 }
 
 let state: State = {
@@ -61,6 +82,12 @@ let state: State = {
   settingsSection: 'general',
   changesOpen: false,
   toast: null,
+  trust: {},
+  configVersion: 0,
+  inspect: {},
+  diagnostics: [],
+  paletteOpen: false,
+  confirm: null,
 };
 
 const listeners = new Set<() => void>();
@@ -87,6 +114,16 @@ export function toast(msg: string) {
   toastTimer = setTimeout(() => setState({ toast: null }), 4000);
 }
 
+/** Styled replacement for window.confirm(). Resolves true when the named action is chosen. */
+export function askConfirm(opts: Omit<ConfirmRequest, 'resolve'>): Promise<boolean> {
+  state.confirm?.resolve(false);
+  return new Promise((resolve) => setState({ confirm: { ...opts, resolve } }));
+}
+
+export function openPalette(open = true) {
+  setState({ paletteOpen: open });
+}
+
 export function errMsg(e: unknown) {
   const m = e instanceof Error ? e.message : String(e);
   return m.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -110,6 +147,8 @@ export async function boot() {
   applyThemeClass(settings.theme);
   api.agent.onEvent(onAgentEvent);
   void refreshAuth(false);
+  void api.diag.list().then((d) => setState({ diagnostics: d }));
+  for (const p of projects) void refreshTrust(p.id);
 }
 
 export function applyThemeClass(theme: AppSettings['theme']) {
@@ -172,6 +211,7 @@ export async function addProject() {
   const p = await api.projects.add();
   if (p) {
     await refreshProjects();
+    void refreshTrust(p.id);
     newChat(p.id);
   }
   return p;
@@ -230,6 +270,16 @@ function onAgentEvent(e: AgentEvent) {
     case 'thinking':
     case 'status':
       return;
+    case 'mode-changed':
+      setState((s) => (s.settings ? { settings: { ...s.settings, permissionMode: e.mode } } : {}));
+      return;
+    case 'trust-changed':
+      void refreshTrust(e.projectId);
+      setState((s) => ({ configVersion: s.configVersion + 1, inspect: {} }));
+      return;
+    case 'diagnostic':
+      setState((s) => ({ diagnostics: [...s.diagnostics.slice(-299), e.entry] }));
+      return;
     case 'permission':
       setState((s) => ({ permissions: [...s.permissions, e.request] }));
       return;
@@ -237,6 +287,7 @@ function onAgentEvent(e: AgentEvent) {
       setState((s) => ({ permissions: s.permissions.filter((p) => p.requestId !== e.requestId) }));
       return;
     case 'turn-end':
+      if (e.conversation.projectId) void refreshTrust(e.conversation.projectId);
       setState((s) => {
         const list = s.messages[e.conversationId];
         return {
@@ -251,9 +302,36 @@ function onAgentEvent(e: AgentEvent) {
   }
 }
 
-export async function answerPermission(requestId: string, decision: 'allow' | 'allowSession' | 'deny') {
-  await api.agent.answer(requestId, decision);
+export async function answerPermission(requestId: string, decision: PermissionAnswer['decision'], extra: Omit<PermissionAnswer, 'requestId' | 'decision'> = {}) {
+  await api.agent.answer({ requestId, decision, ...extra });
   setState((s) => ({ permissions: s.permissions.filter((p) => p.requestId !== requestId) }));
+}
+
+export async function refreshTrust(projectId: string) {
+  try {
+    const t = await api.trust.state(projectId);
+    setState((s) => ({ trust: { ...s.trust, [projectId]: t } }));
+  } catch {
+    /* project folder may be gone */
+  }
+}
+
+/** Live Claude Code setup (slash commands, agents, MCP status) for a project or for plain chats. */
+export async function loadInspect(projectId: string | null, force = false): Promise<InspectResult | undefined> {
+  const key = projectId ?? '';
+  if (!force && state.inspect[key] && Date.now() - state.inspect[key]!.at < 120_000) return state.inspect[key];
+  try {
+    const r = await api.agent.inspect(projectId, force);
+    setState((s) => ({ inspect: { ...s.inspect, [key]: r } }));
+    return r;
+  } catch (e) {
+    toast(errMsg(e));
+    return undefined;
+  }
+}
+
+export function configChanged() {
+  setState((s) => ({ configVersion: s.configVersion + 1, inspect: {} }));
 }
 
 export async function setStarred(id: string, starred: boolean) {

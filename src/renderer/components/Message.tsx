@@ -1,12 +1,20 @@
-import { Brain, ChevronRight, CircleAlert, Paperclip, Pencil, RotateCcw } from 'lucide-react';
+import { Brain, ChevronRight, Pencil, RotateCcw } from 'lucide-react';
 import { useState } from 'react';
 import type { Block, ChatMessage } from '../../shared/types';
 import { ActivityGroup } from './Activity';
+import { AttachmentChip } from './Composer';
 import { CopyButton, Markdown } from './Markdown';
-import { Button, cx } from './ui';
+import { Mascot } from './mascot/Mascot';
+import { LiveMascot } from './mascot/MascotParts';
+import { Button, Kbd, cx } from './ui';
+import { NoticeLine, RestoreFilesButton, UsageLine } from './extensions/ChatExtras';
 
 type ToolBlock = Extract<Block, { type: 'tool' }>;
-type Segment = { kind: 'text'; text: string } | { kind: 'thinking'; text: string } | { kind: 'tools'; tools: ToolBlock[] };
+type Segment =
+  | { kind: 'text'; text: string }
+  | { kind: 'thinking'; text: string }
+  | { kind: 'tools'; tools: ToolBlock[] }
+  | { kind: 'notice'; notice: Extract<Block, { type: 'notice' }> };
 
 function segment(blocks: Block[]): Segment[] {
   const out: Segment[] = [];
@@ -17,6 +25,8 @@ function segment(blocks: Block[]): Segment[] {
       else out.push({ kind: 'tools', tools: [b] });
     } else if (b.type === 'text') {
       if (b.text) out.push({ kind: 'text', text: b.text });
+    } else if (b.type === 'notice') {
+      out.push({ kind: 'notice', notice: b });
     } else if (b.text) out.push({ kind: 'thinking', text: b.text });
   }
   return out;
@@ -25,28 +35,38 @@ function segment(blocks: Block[]): Segment[] {
 function Thinking({ text, live }: { text: string; live: boolean }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="my-1.5 -ml-2">
+    <div className="my-3">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13.5px] text-muted hover:bg-hover hover:text-fg"
+        aria-expanded={open}
+        className="group flex min-h-8 items-center gap-2.5 rounded-md py-1 pl-1 pr-2.5 text-sm text-muted transition-colors duration-100 hover:bg-hover hover:text-fg"
       >
-        <Brain size={15} />
+        <span className="flex h-6 w-6 items-center justify-center rounded-full shadow-[0_0_0_1px_var(--line-strong)]">
+          <Brain size={13} className={cx(live && 'breathe text-accent')} />
+        </span>
         <span>{live ? 'Thinking…' : 'Thought process'}</span>
-        <ChevronRight size={14} className={cx('transition', open && 'rotate-90')} />
+        <ChevronRight size={14} data-open={open} className="chev text-faint" />
       </button>
-      {open && <div className="ml-2 mt-1 whitespace-pre-wrap border-l-2 border-line pl-4 text-[13.5px] leading-relaxed text-muted">{text}</div>}
+      <div className="reveal" data-open={open}>
+        <div>
+          <div className="ml-[16px] mt-1 whitespace-pre-wrap border-l border-line-strong py-1 pl-[22px] text-sm leading-relaxed text-muted">{text}</div>
+        </div>
+      </div>
     </div>
   );
 }
 
-export function WorkingDots() {
+function ActionButton({ icon, children, onClick }: { icon: React.ReactNode; children: React.ReactNode; onClick: () => void }) {
   return (
-    <div className="thinking-dots flex h-7 items-center gap-1" aria-label="Claude is working">
-      <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-      <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-      <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-    </div>
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex h-7 items-center gap-1.5 rounded-sm px-2 text-xs text-muted transition-colors duration-100 hover:bg-hover hover:text-fg active:bg-press"
+    >
+      {icon}
+      {children}
+    </button>
   );
 }
 
@@ -55,89 +75,112 @@ export function AssistantMessage({
   live,
   error,
   onRegenerate,
+  meta,
 }: {
   blocks: Block[];
   live: boolean;
   error?: string | null;
   onRegenerate?: () => void;
+  meta?: ChatMessage['meta'];
 }) {
   const segs = segment(blocks);
   const fullText = blocks
     .filter((b): b is Extract<Block, { type: 'text' }> => b.type === 'text')
     .map((b) => b.text)
     .join('\n\n');
-  const lastIsTool = segs[segs.length - 1]?.kind === 'tools';
+  const last = segs[segs.length - 1];
+  const stopped = error === 'Stopped';
   return (
-    <div className="group/msg fade-in">
+    <article className="group/msg mt-5" aria-busy={live || undefined}>
       {segs.map((s, i) =>
         s.kind === 'text' ? (
-          <div key={i} className="my-2">
-            <Markdown text={s.text} />
+          <div key={i} className="my-3">
+            <Markdown text={s.text} streaming={live && i === segs.length - 1} />
           </div>
         ) : s.kind === 'thinking' ? (
           <Thinking key={i} text={s.text} live={live && i === segs.length - 1} />
+        ) : s.kind === 'notice' ? (
+          <NoticeLine key={i} n={s.notice} />
         ) : (
           <ActivityGroup key={i} tools={s.tools} />
         ),
       )}
-      {live && (segs.length === 0 || lastIsTool || segs[segs.length - 1]?.kind === 'thinking') && <WorkingDots />}
-      {error && (
-        <div
-          className={cx(
-            'mt-2 flex items-start gap-2 rounded-lg px-3 py-2 text-[13.5px]',
-            error === 'Stopped' ? 'text-muted' : 'border border-[color-mix(in_srgb,var(--bad)_30%,transparent)] text-bad',
-          )}
-        >
-          {error !== 'Stopped' && <CircleAlert size={15} className="mt-0.5 shrink-0" />}
-          <span className="whitespace-pre-wrap">{error === 'Stopped' ? 'Stopped.' : error}</span>
-        </div>
-      )}
-      {!live && (
-        <div className="-ml-1.5 mt-1 flex h-7 items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100">
+      {live && (segs.length === 0 || last?.kind === 'tools') && <LiveMascot thinking={segs.length === 0} />}
+      {error &&
+        (stopped ? (
+          <p className="mt-2 flex items-center gap-2 text-xs text-faint">
+            <span className="h-px w-4 bg-line-strong" />
+            Stopped
+          </p>
+        ) : (
+          <div role="alert" className="enter mt-3 flex items-start gap-3 rounded-lg bg-bad-soft px-3.5 py-3 text-sm">
+            <Mascot state="error" size={22} animated className="-mt-px" />
+            <div className="min-w-0 flex-1">
+              <p className="font-medium text-fg">This turn didn’t finish</p>
+              <p className="mt-0.5 whitespace-pre-wrap break-words text-muted">{error}</p>
+            </div>
+            {onRegenerate && (
+              <Button size="sm" onClick={onRegenerate}>
+                <RotateCcw size={12} /> Retry
+              </Button>
+            )}
+          </div>
+        ))}
+      {!live && (fullText || onRegenerate || meta) && (
+        <div className="-ml-2 mt-1 flex h-7 items-center gap-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/msg:opacity-100">
           {fullText && <CopyButton text={fullText} />}
-          {onRegenerate && (
-            <button
-              type="button"
-              onClick={onRegenerate}
-              className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[12px] text-muted hover:bg-hover hover:text-fg"
-            >
-              <RotateCcw size={13} />
+          {onRegenerate && !error && (
+            <ActionButton icon={<RotateCcw size={13} />} onClick={onRegenerate}>
               Retry
-            </button>
+            </ActionButton>
           )}
+          <UsageLine meta={meta} />
         </div>
       )}
-    </div>
+    </article>
   );
 }
 
-export function UserMessage({ message, onEdit, canEdit }: { message: ChatMessage; onEdit: (text: string) => void; canEdit: boolean }) {
+export function UserMessage({
+  message,
+  onEdit,
+  canEdit,
+  canRestore,
+}: {
+  message: ChatMessage;
+  onEdit: (text: string) => void;
+  canEdit: boolean;
+  canRestore?: boolean;
+}) {
   const text = message.blocks.map((b) => (b.type === 'text' ? b.text : '')).join('');
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(text);
   if (editing) {
     return (
-      <div className="ml-auto w-full max-w-[85%] rounded-2xl border border-line-strong bg-raised p-2">
+      <div className="enter mt-8 rounded-xl bg-panel p-2 shadow-[0_0_0_1px_color-mix(in_srgb,var(--accent)_55%,transparent),0_0_0_4px_var(--accent-soft)] first:mt-0">
         <textarea
           autoFocus
           value={draft}
+          aria-label="Edit message"
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Escape') setEditing(false);
+            if (e.key === 'Escape') (e.stopPropagation(), setEditing(false));
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && draft.trim()) {
               setEditing(false);
               onEdit(draft);
             }
           }}
           rows={Math.min(12, Math.max(2, draft.split('\n').length))}
-          className="w-full resize-none bg-transparent px-2 py-1 text-[15px] leading-relaxed outline-none"
+          className="w-full resize-none bg-transparent px-2.5 py-1.5 text-read leading-relaxed outline-none focus-visible:outline-none"
         />
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={() => setEditing(false)}>
-            Cancel
+        <div className="flex items-center justify-end gap-2 px-1 pb-0.5">
+          <span className="mr-auto pl-1.5 text-2xs text-faint">Sending replaces this message and everything after it.</span>
+          <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>
+            Cancel <Kbd>Esc</Kbd>
           </Button>
           <Button
             variant="primary"
+            size="sm"
             disabled={!draft.trim()}
             onClick={() => {
               setEditing(false);
@@ -151,35 +194,33 @@ export function UserMessage({ message, onEdit, canEdit }: { message: ChatMessage
     );
   }
   return (
-    <div className="group/user fade-in flex flex-col items-end">
-      <div className="max-w-[85%] rounded-2xl bg-hover px-4 py-2.5 text-[15px] leading-relaxed">
-        <div className="whitespace-pre-wrap break-words">{text}</div>
-        {message.attachments && message.attachments.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {message.attachments.map((a) => (
-              <span key={a.path} className="inline-flex items-center gap-1 rounded-md border border-line bg-raised px-2 py-0.5 text-[12px] text-muted">
-                <Paperclip size={12} />
-                {a.name}
-              </span>
-            ))}
-          </div>
-        )}
-      </div>
-      <div className="mt-1 flex h-7 items-center gap-0.5 opacity-0 transition-opacity group-hover/user:opacity-100 focus-within:opacity-100">
+    <div className="group/user enter mt-8 flex flex-col items-end first:mt-0">
+      {message.attachments && message.attachments.length > 0 && (
+        <div className="mb-1.5 flex max-w-[85%] flex-wrap justify-end gap-1.5">
+          {message.attachments.map((a) => (
+            <AttachmentChip key={a.path} path={a.name} />
+          ))}
+        </div>
+      )}
+      {text && (
+        <div className="max-w-[85%] rounded-xl bg-[color-mix(in_srgb,var(--fg)_6.5%,var(--bg))] px-4 py-2.5 text-read leading-relaxed text-fg">
+          <div className="whitespace-pre-wrap break-words">{text}</div>
+        </div>
+      )}
+      <div className="-mr-1 mt-1 flex h-7 items-center gap-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/user:opacity-100">
         <CopyButton text={text} />
         {canEdit && (
-          <button
-            type="button"
+          <ActionButton
+            icon={<Pencil size={13} />}
             onClick={() => {
               setDraft(text);
               setEditing(true);
             }}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[12px] text-muted hover:bg-hover hover:text-fg"
           >
-            <Pencil size={13} />
             Edit
-          </button>
+          </ActionButton>
         )}
+        {canRestore && <RestoreFilesButton conversationId={message.conversationId} messageId={message.id} />}
       </div>
     </div>
   );

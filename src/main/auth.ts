@@ -6,20 +6,23 @@
 // credentials. The agent later runs that same binary, which reads them itself.
 //
 // API key mode: the user's own Anthropic Console key, encrypted with the OS
-// keychain (Electron safeStorage) and only ever handed to the Claude Code child
-// process as an environment variable. It is never sent to the renderer.
-import { safeStorage } from 'electron';
+// keychain (Electron safeStorage). It never leaves the main process: Claude Code
+// talks to a local relay (apiRelay.ts) with a random token, and the relay adds
+// the key. So shell commands Claude runs cannot read it (audit finding C).
+import { net, safeStorage } from 'electron';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import type { AuthStatus } from '../shared/types.js';
 import { claudeExecutablePath, runClaude } from './claudeBinary.js';
 import type { Store } from './db.js';
+import { ApiRelay } from './apiRelay.js';
+import { sanitizeChildEnv } from './env.js';
 
 const KEY_KV = 'apiKey.encrypted';
-const CREDENTIAL_ENV = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
 
 export class Auth {
   private loginRunning = false;
+  private relay: ApiRelay | null = null;
 
   constructor(private store: Store, private appVersion: string) {}
 
@@ -55,14 +58,25 @@ export class Auth {
   }
 
   /** Environment for every Claude Code child process. Main process only. */
+  /** Stops the local API relay (app quit). */
+  close() {
+    this.relay?.close();
+    this.relay = null;
+  }
+
   async childEnv(): Promise<Record<string, string>> {
-    const env: Record<string, string> = {};
-    for (const [k, v] of Object.entries(process.env)) if (typeof v === 'string') env[k] = v;
-    for (const k of CREDENTIAL_ENV) delete env[k];
+    const env = sanitizeChildEnv(process.env);
     env.CLAUDE_AGENT_SDK_CLIENT_APP = `atelier/${this.appVersion}`;
-    if (this.store.getSettings().authMode === 'apiKey') {
-      const key = await this.readApiKey();
-      if (key) env.ANTHROPIC_API_KEY = key;
+    if (this.store.getSettings().authMode === 'apiKey' && this.hasStoredApiKey()) {
+      this.relay ??= new ApiRelay(
+        () => this.readApiKey(),
+        // where the real requests go: the API, or a gateway the user configured for Atelier itself
+        process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com',
+        (url, init) => net.fetch(url, { ...init, body: init.body as unknown as BodyInit | undefined }),
+      );
+      // fails closed: without the relay Claude Code gets no credentials at all
+      env.ANTHROPIC_BASE_URL = await this.relay.start();
+      env.ANTHROPIC_API_KEY = this.relay.token;
     }
     return env;
   }

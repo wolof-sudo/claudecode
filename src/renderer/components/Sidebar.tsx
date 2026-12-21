@@ -1,53 +1,63 @@
-import {
-  ChevronRight,
-  Folder,
-  FolderPlus,
-  Loader2,
-  MoreHorizontal,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Pencil,
-  Plus,
-  Search,
-  Settings,
-  Star,
-  StarOff,
-  Trash2,
-  X,
-} from 'lucide-react';
+import { ChevronRight, Folder, FolderOpen, FolderPlus, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Search, Settings, Star, StarOff, Trash2, UserRound } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Conversation, Project, SearchHit } from '../../shared/types';
+import type { Conversation, Project } from '../../shared/types';
 import { api } from '../api';
 import {
   addProject,
+  askConfirm,
   deleteConversation,
   newChat,
   openConversation,
+  openPalette,
   openSettings,
   renameConversation,
   setStarred,
   updateSettings,
   useStore,
 } from '../store';
-import { IconButton, cx } from './ui';
+import { SidebarMascot } from './mascot/MascotParts';
+import { ContextMenu, IconButton, Kbd, Menu, MenuItem, MenuSeparator, StatusDot, cx } from './ui';
 
-function ConvRow({ c, active, running, showProject }: { c: Conversation; active: boolean; running: boolean; showProject?: string }) {
+async function confirmDelete(c: Conversation) {
+  const ok = await askConfirm({
+    title: 'Delete this chat?',
+    body: `“${c.title}” and its messages will be removed from Atelier. This cannot be undone.`,
+    confirmLabel: 'Delete chat',
+    danger: true,
+  });
+  if (ok) await deleteConversation(c.id);
+}
+
+function ConvActions({ c, onRename, close }: { c: Conversation; onRename: () => void; close: () => void }) {
+  return (
+    <>
+      <MenuItem icon={c.starred ? <StarOff size={14} /> : <Star size={14} />} onClick={() => (close(), void setStarred(c.id, !c.starred))}>
+        {c.starred ? 'Unstar' : 'Star'}
+      </MenuItem>
+      <MenuItem icon={<Pencil size={14} />} onClick={() => (close(), onRename())}>
+        Rename
+      </MenuItem>
+      <MenuSeparator />
+      <MenuItem icon={<Trash2 size={14} />} danger onClick={() => (close(), void confirmDelete(c))}>
+        Delete
+      </MenuItem>
+    </>
+  );
+}
+
+function ConvRow({ c, active, running, project }: { c: Conversation; active: boolean; running: boolean; project?: string }) {
   const [menu, setMenu] = useState(false);
+  const [ctx, setCtx] = useState<{ x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [title, setTitle] = useState(c.title);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!menu) return;
-    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setMenu(false);
-    window.addEventListener('mousedown', close);
-    return () => window.removeEventListener('mousedown', close);
-  }, [menu]);
 
   if (renaming) {
     return (
       <input
         autoFocus
         value={title}
+        aria-label="Chat title"
+        onFocus={(e) => e.currentTarget.select()}
         onChange={(e) => setTitle(e.target.value)}
         onBlur={() => {
           setRenaming(false);
@@ -60,81 +70,72 @@ function ConvRow({ c, active, running, showProject }: { c: Conversation; active:
             setRenaming(false);
           }
         }}
-        className="mx-1 w-[calc(100%-8px)] rounded-lg border border-line-strong bg-panel px-2 py-1.5 text-[13.5px] outline-none"
+        className="h-8 w-full rounded-md bg-panel px-2.5 text-sm shadow-[0_0_0_1px_var(--accent)] outline-none focus-visible:outline-none"
       />
     );
   }
+  const startRename = () => {
+    setTitle(c.title);
+    setRenaming(true);
+  };
   return (
-    <div ref={ref} className="group relative">
+    <div className="group relative">
       <button
         type="button"
         onClick={() => void openConversation(c.id)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setCtx({ x: e.clientX, y: e.clientY });
+        }}
+        aria-current={active ? 'page' : undefined}
         className={cx(
-          'flex w-full items-center gap-2 rounded-lg px-2.5 py-[7px] text-left text-[13.5px] transition-colors',
-          active ? 'bg-hover text-fg' : 'text-fg/85 hover:bg-hover',
+          'flex h-8 w-full items-center gap-2 rounded-md pl-2.5 pr-8 text-left text-sm transition-colors duration-100',
+          active ? 'bg-selected font-medium text-fg' : 'text-fg/80 hover:bg-hover hover:text-fg',
         )}
       >
-        {running && <Loader2 size={13} className="shrink-0 animate-spin text-accent" />}
+        {running && <StatusDot tone="accent" pulse />}
         <span className="min-w-0 flex-1 truncate">{c.title}</span>
-        {showProject && <span className="max-w-[70px] shrink-0 truncate text-[11.5px] text-faint group-hover:hidden">{showProject}</span>}
+        {project && (
+          <span data-tip={`In ${project}`} className="flex shrink-0 text-faint transition-opacity group-focus-within:opacity-0 group-hover:opacity-0">
+            <Folder size={12} />
+          </span>
+        )}
       </button>
       <button
         type="button"
-        aria-label="Conversation options"
+        aria-label="Chat options"
+        aria-haspopup="menu"
+        aria-expanded={menu}
         onClick={() => setMenu((m) => !m)}
         className={cx(
-          'absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted hover:bg-hover hover:text-fg',
-          menu ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100',
+          'absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted transition-opacity duration-100 hover:bg-press hover:text-fg',
+          menu ? 'opacity-100' : 'opacity-0 focus-visible:opacity-100 group-hover:opacity-100',
         )}
       >
         <MoreHorizontal size={15} />
       </button>
-      {menu && (
-        <div className="fade-in absolute right-0 top-full z-40 mt-1 w-44 rounded-xl border border-line bg-raised p-1 shadow-[0_8px_30px_rgba(0,0,0,0.14)]">
-          <MenuItem icon={c.starred ? <StarOff size={14} /> : <Star size={14} />} onClick={() => (setMenu(false), void setStarred(c.id, !c.starred))}>
-            {c.starred ? 'Unstar' : 'Star'}
-          </MenuItem>
-          <MenuItem icon={<Pencil size={14} />} onClick={() => (setMenu(false), setRenaming(true))}>
-            Rename
-          </MenuItem>
-          <MenuItem
-            icon={<Trash2 size={14} />}
-            danger
-            onClick={() => {
-              setMenu(false);
-              if (confirm(`Delete “${c.title}”? This cannot be undone.`)) void deleteConversation(c.id);
-            }}
-          >
-            Delete
-          </MenuItem>
-        </div>
-      )}
+      <Menu open={menu} onClose={() => setMenu(false)} label="Chat options" className="w-44">
+        <ConvActions c={c} onRename={startRename} close={() => setMenu(false)} />
+      </Menu>
+      <ContextMenu at={ctx} onClose={() => setCtx(null)} label="Chat options">
+        <MenuItem icon={<FolderOpen size={14} />} onClick={() => (setCtx(null), void openConversation(c.id))}>
+          Open
+        </MenuItem>
+        <ConvActions c={c} onRename={startRename} close={() => setCtx(null)} />
+      </ContextMenu>
     </div>
-  );
-}
-
-function MenuItem({ icon, children, onClick, danger }: { icon: React.ReactNode; children: React.ReactNode; onClick: () => void; danger?: boolean }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cx('flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-hover', danger ? 'text-bad' : 'text-fg')}
-    >
-      {icon}
-      {children}
-    </button>
   );
 }
 
 function Section({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
   return (
-    <div className="mt-4">
-      <div className="mb-1 flex h-6 items-center justify-between px-2.5">
-        <span className="text-[12px] font-medium text-faint">{title}</span>
+    <section className="mt-5 first:mt-2">
+      <div className="mb-0.5 flex h-7 items-center justify-between pl-2.5 pr-1">
+        <h2 className="text-xs font-medium text-faint">{title}</h2>
         {action}
       </div>
-      {children}
-    </div>
+      <div className="space-y-px">{children}</div>
+    </section>
   );
 }
 
@@ -144,43 +145,100 @@ function ProjectRow({ p, convs }: { p: Project; convs: Conversation[] }) {
   const draft = useStore((s) => s.draftProjectId);
   const hasActive = convs.some((c) => c.id === currentId);
   const [open, setOpen] = useState(hasActive);
+  const [ctx, setCtx] = useState<{ x: number; y: number } | null>(null);
   useEffect(() => {
     if (hasActive) setOpen(true);
   }, [hasActive]);
+  const anyRunning = convs.some((c) => running[c.id]);
+  const isDraft = !currentId && draft === p.id;
   return (
     <div>
-      <div className="group flex items-center">
+      <div className="group relative flex items-center">
         <button
           type="button"
           onClick={() => setOpen((o) => !o)}
-          aria-label={open ? 'Collapse project' : 'Expand project'}
-          className="rounded-md p-1 text-faint hover:text-fg"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setCtx({ x: e.clientX, y: e.clientY });
+          }}
+          aria-expanded={open}
+          aria-label={`${p.name}, ${convs.length} ${convs.length === 1 ? 'chat' : 'chats'}`}
+          className={cx(
+            'flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md pl-1.5 pr-8 text-left text-sm transition-colors duration-100',
+            isDraft ? 'bg-selected text-fg' : 'text-fg/85 hover:bg-hover hover:text-fg',
+          )}
         >
-          <ChevronRight size={13} className={cx('transition', open && 'rotate-90')} />
+          <ChevronRight size={13} data-open={open} className="chev shrink-0 text-faint" />
+          <Folder size={14} className="shrink-0 text-muted" />
+          <span className="truncate">{p.name}</span>
+          {anyRunning && !open && <StatusDot tone="accent" pulse className="ml-auto" />}
         </button>
         <button
           type="button"
           onClick={() => newChat(p.id)}
-          title={`${p.path}\nClick to start a new chat in this project`}
-          className={cx(
-            'flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-[7px] text-left text-[13.5px] hover:bg-hover',
-            !currentId && draft === p.id && 'bg-hover',
-          )}
+          aria-label={`New chat in ${p.name}`}
+          data-tip={`New chat in ${p.name}`}
+          className="absolute right-1 flex h-6 w-6 items-center justify-center rounded-sm text-muted opacity-0 transition-opacity duration-100 hover:bg-press hover:text-fg focus-visible:opacity-100 group-hover:opacity-100"
         >
-          <Folder size={14} className="shrink-0 text-muted" />
-          <span className="truncate">{p.name}</span>
-          <Plus size={14} className="ml-auto shrink-0 text-muted opacity-0 group-hover:opacity-100" />
+          <Plus size={14} />
         </button>
       </div>
-      {open && (
-        <div className="ml-4 border-l border-line pl-1">
-          {convs.length === 0 && <p className="px-2.5 py-1 text-[12.5px] text-faint">No chats yet</p>}
-          {convs.map((c) => (
-            <ConvRow key={c.id} c={c} active={c.id === currentId} running={!!running[c.id]} />
-          ))}
+      <div className="reveal" data-open={open}>
+        <div>
+          <div className="relative ml-[13px] space-y-px border-l border-line py-0.5 pl-2">
+            {convs.length === 0 && (
+              <button type="button" onClick={() => newChat(p.id)} className="flex h-8 w-full items-center rounded-md px-2.5 text-left text-sm text-faint hover:bg-hover hover:text-muted">
+                Start the first chat
+              </button>
+            )}
+            {convs.map((c) => (
+              <ConvRow key={c.id} c={c} active={c.id === currentId} running={!!running[c.id]} />
+            ))}
+          </div>
         </div>
-      )}
+      </div>
+      <ContextMenu at={ctx} onClose={() => setCtx(null)} label="Project options">
+        <MenuItem icon={<Plus size={14} />} onClick={() => (setCtx(null), newChat(p.id))}>
+          New chat in {p.name}
+        </MenuItem>
+        <MenuItem icon={<FolderOpen size={14} />} onClick={() => (setCtx(null), void api.projects.reveal(p.id))}>
+          Show in Explorer
+        </MenuItem>
+        <MenuSeparator />
+        <MenuItem icon={<Settings size={14} />} onClick={() => (setCtx(null), openSettings('projects'))}>
+          Project settings
+        </MenuItem>
+      </ContextMenu>
     </div>
+  );
+}
+
+function dayBucket(ts: number) {
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (ts >= start) return 'Today';
+  if (ts >= start - 86400000) return 'Yesterday';
+  if (ts >= start - 6 * 86400000) return 'Previous 7 days';
+  if (ts >= start - 29 * 86400000) return 'Previous 30 days';
+  return 'Older';
+}
+
+function NavButton({ icon, children, onClick, kbd, label }: { icon: React.ReactNode; children: React.ReactNode; onClick: () => void; kbd: string; label?: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      className="group flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-fg/85 transition-colors duration-100 hover:bg-hover hover:text-fg active:bg-press"
+    >
+      <span className="flex w-4 justify-center text-muted group-hover:text-fg">{icon}</span>
+      <span className="flex-1">{children}</span>
+      <span className="flex gap-0.5 opacity-0 transition-opacity duration-100 group-hover:opacity-100">
+        {kbd.split(' ').map((k) => (
+          <Kbd key={k}>{k}</Kbd>
+        ))}
+      </span>
+    </button>
   );
 }
 
@@ -192,30 +250,8 @@ export function Sidebar() {
   const running = useStore((s) => s.running);
   const auth = useStore((s) => s.auth);
   const account = useStore((s) => s.account);
-  const [q, setQ] = useState('');
-  const [hits, setHits] = useState<SearchHit[] | null>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!q.trim()) {
-      setHits(null);
-      return;
-    }
-    const t = setTimeout(() => void api.conversations.search(q.trim()).then(setHits), 160);
-    return () => clearTimeout(t);
-  }, [q]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        if (settings?.sidebarCollapsed) void updateSettings({ sidebarCollapsed: false });
-        setTimeout(() => searchRef.current?.focus(), 30);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [settings?.sidebarCollapsed]);
+  const navRef = useRef<HTMLElement>(null);
+  const [scrolled, setScrolled] = useState(false);
 
   const byProject = useMemo(() => {
     const m = new Map<string, Conversation[]>();
@@ -224,144 +260,142 @@ export function Sidebar() {
   }, [conversations]);
   const projectName = (id: string | null) => projects.find((p) => p.id === id)?.name;
   const starred = conversations.filter((c) => c.starred);
-  const recents = conversations.filter((c) => !c.starred).slice(0, 60);
-  const collapsed = settings?.sidebarCollapsed;
+  const recentGroups = useMemo(() => {
+    const groups: { label: string; items: Conversation[] }[] = [];
+    for (const c of conversations.filter((x) => !x.starred).slice(0, 80)) {
+      const label = dayBucket(c.updatedAt);
+      const g = groups[groups.length - 1];
+      if (g?.label === label) g.items.push(c);
+      else groups.push({ label, items: [c] });
+    }
+    return groups;
+  }, [conversations]);
+  const collapsed = !!settings?.sidebarCollapsed;
   const mac = window.atelier.platform === 'darwin';
-
-  if (collapsed) {
-    return (
-      <aside className="drag flex w-[52px] shrink-0 flex-col items-center gap-1 border-r border-line bg-sidebar pb-3" style={{ paddingTop: mac ? 40 : 8 }}>
-        <IconButton label="Open sidebar" onClick={() => updateSettings({ sidebarCollapsed: false })}>
-          <PanelLeftOpen size={18} />
-        </IconButton>
-        <IconButton label="New chat (Ctrl+N)" onClick={() => newChat(null)}>
-          <Plus size={18} />
-        </IconButton>
-        <IconButton label="Search (Ctrl+K)" onClick={() => (updateSettings({ sidebarCollapsed: false }), setTimeout(() => searchRef.current?.focus(), 50))}>
-          <Search size={17} />
-        </IconButton>
-        <div className="flex-1" />
-        <IconButton label="Settings" onClick={() => openSettings()}>
-          <Settings size={17} />
-        </IconButton>
-      </aside>
-    );
-  }
+  const email = String(account?.email ?? auth?.email ?? '');
 
   return (
-    <aside className="flex w-[268px] shrink-0 flex-col border-r border-line bg-sidebar">
-      <div className="drag flex h-11 shrink-0 items-center gap-1 px-2" style={{ paddingLeft: mac ? 76 : 10 }}>
-        <span className="font-serif text-[17px] tracking-tight text-fg">Atelier</span>
-        <div className="flex-1" />
-        <IconButton label="Close sidebar" onClick={() => updateSettings({ sidebarCollapsed: true })}>
-          <PanelLeftClose size={17} />
-        </IconButton>
-      </div>
-
-      <div className="px-2">
-        <button
-          type="button"
-          onClick={() => newChat(null)}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13.5px] font-medium text-fg hover:bg-hover"
-        >
-          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-accent text-accent-fg">
-            <Plus size={15} strokeWidth={2.4} />
-          </span>
-          New chat
-        </button>
-        <div className="relative mt-1">
-          <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" />
-          <input
-            ref={searchRef}
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => e.key === 'Escape' && setQ('')}
-            placeholder="Search chats"
-            aria-label="Search chats"
-            className="h-8 w-full rounded-lg bg-transparent pl-8 pr-7 text-[13px] placeholder:text-faint hover:bg-hover focus:bg-panel focus:outline-none focus-visible:outline-none focus:ring-1 focus:ring-line-strong"
-          />
-          {q && (
-            <button type="button" aria-label="Clear search" onClick={() => setQ('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-faint hover:text-fg">
-              <X size={13} />
-            </button>
-          )}
+    <aside
+      className={cx('sidebar drag relative flex shrink-0 flex-col overflow-hidden border-r border-line bg-chrome', collapsed ? 'w-[52px]' : 'w-[260px] max-[900px]:w-[232px]')}
+      aria-label="Sidebar"
+    >
+      {collapsed ? (
+        <div className="fade-in flex h-full flex-col items-center gap-1 pb-3" style={{ paddingTop: mac ? 40 : 6 }}>
+          <IconButton label="Show sidebar (Ctrl+B)" onClick={() => updateSettings({ sidebarCollapsed: false })}>
+            <PanelLeftOpen size={17} />
+          </IconButton>
+          <div className="my-1 h-px w-6 bg-line" />
+          <IconButton label="New chat (Ctrl+N)" onClick={() => newChat(null)}>
+            <Plus size={17} />
+          </IconButton>
+          <IconButton label="Search (Ctrl+K)" onClick={() => openPalette()}>
+            <Search size={16} />
+          </IconButton>
+          <div className="flex-1" />
+          <IconButton label="Settings (Ctrl+,)" onClick={() => openSettings()}>
+            <Settings size={16} />
+          </IconButton>
         </div>
-      </div>
+      ) : (
+        <div className="fade-in flex h-full min-w-[232px] flex-col">
+          <div className="flex h-11 shrink-0 items-center gap-2 pr-1.5" style={{ paddingLeft: mac ? 78 : 14 }}>
+            <SidebarMascot />
+            <span className="font-display text-[15px] font-semibold tracking-[-0.015em] text-fg">Atelier</span>
+            <div className="flex-1" />
+            <IconButton label="Hide sidebar (Ctrl+B)" size="sm" onClick={() => updateSettings({ sidebarCollapsed: true })}>
+              <PanelLeftClose size={16} />
+            </IconButton>
+          </div>
 
-      <nav className="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        {hits ? (
-          <Section title={hits.length ? 'Results' : 'No matches'}>
-            {hits.map((h) => (
-              <button
-                key={h.conversationId}
-                type="button"
-                onClick={() => {
-                  void openConversation(h.conversationId);
-                  setQ('');
-                }}
-                className="block w-full rounded-lg px-2.5 py-2 text-left hover:bg-hover"
-              >
-                <span className="block truncate text-[13.5px]">{h.title}</span>
-                {h.snippet && <span className="mt-0.5 line-clamp-2 block text-[12px] text-muted">{h.snippet}</span>}
-              </button>
-            ))}
-          </Section>
-        ) : (
-          <>
+          <div className="no-drag space-y-px px-2 pb-1">
+            <NavButton icon={<Plus size={15} />} onClick={() => newChat(null)} kbd="Ctrl N">
+              New chat
+            </NavButton>
+            <NavButton icon={<Search size={14} />} onClick={() => openPalette()} kbd="Ctrl K" label="Search chats">
+              Search
+            </NavButton>
+          </div>
+
+          <nav
+            ref={navRef}
+            onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)}
+            className={cx('scroll-thin no-drag min-h-0 flex-1 overflow-y-auto pb-3 pl-2 pr-0.5 transition-shadow', scrolled && 'shadow-[inset_0_1px_0_var(--line)]')}
+          >
             {starred.length > 0 && (
               <Section title="Starred">
                 {starred.map((c) => (
-                  <ConvRow key={c.id} c={c} active={c.id === currentId} running={!!running[c.id]} showProject={projectName(c.projectId)} />
+                  <ConvRow key={c.id} c={c} active={c.id === currentId} running={!!running[c.id]} project={projectName(c.projectId)} />
                 ))}
               </Section>
             )}
             <Section
               title="Projects"
               action={
-                <button type="button" onClick={() => void addProject()} aria-label="Open a project folder" title="Open a project folder" className="rounded-md p-0.5 text-faint hover:bg-hover hover:text-fg">
+                <IconButton label="Open a project folder" size="sm" className="h-6 w-6" onClick={() => void addProject()}>
                   <FolderPlus size={14} />
-                </button>
+                </IconButton>
               }
             >
               {projects.length === 0 && (
-                <button type="button" onClick={() => void addProject()} className="w-full rounded-lg px-2.5 py-1.5 text-left text-[13px] text-muted hover:bg-hover">
-                  Open a folder to start coding…
+                <button
+                  type="button"
+                  onClick={() => void addProject()}
+                  className="flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left text-sm text-muted transition-colors hover:bg-hover hover:text-fg"
+                >
+                  <FolderPlus size={14} className="mt-[3px] shrink-0" />
+                  <span>
+                    Open a folder
+                    <span className="block text-xs text-faint">Claude can then read, edit and run code in it.</span>
+                  </span>
                 </button>
               )}
               {projects.map((p) => (
                 <ProjectRow key={p.id} p={p} convs={byProject.get(p.id) ?? []} />
               ))}
             </Section>
-            <Section title="Recents">
-              {recents.length === 0 && <p className="px-2.5 text-[12.5px] text-faint">Your chats will show up here.</p>}
-              {recents.map((c) => (
-                <ConvRow key={c.id} c={c} active={c.id === currentId} running={!!running[c.id]} showProject={projectName(c.projectId)} />
-              ))}
-            </Section>
-          </>
-        )}
-      </nav>
+            {recentGroups.length === 0 && (
+              <Section title="Chats">
+                <p className="px-2.5 py-1 text-sm text-faint">Your chats will appear here.</p>
+              </Section>
+            )}
+            {recentGroups.map((g) => (
+              <Section key={g.label} title={g.label}>
+                {g.items.map((c) => (
+                  <ConvRow key={c.id} c={c} active={c.id === currentId} running={!!running[c.id]} project={projectName(c.projectId)} />
+                ))}
+              </Section>
+            ))}
+          </nav>
 
-      <button
-        type="button"
-        onClick={() => openSettings(auth?.loggedIn ? 'general' : 'account')}
-        className="flex items-center gap-2.5 border-t border-line px-3 py-3 text-left hover:bg-hover"
-      >
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--fg)_12%,transparent)] text-[12px] font-semibold">
-          {String(account?.email ?? auth?.email ?? '?').charAt(0).toUpperCase()}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px]">{String(account?.email ?? auth?.email ?? (auth?.loggedIn ? 'Connected' : 'Not connected'))}</span>
-          <span className="block truncate text-[11.5px] text-muted">
-            {auth?.loggedIn
-              ? auth.mode === 'apiKey'
-                ? 'API key · usage billed by Anthropic Console'
-                : `Claude ${String(account?.subscriptionType ?? auth.subscriptionType ?? 'subscription')}`
-              : 'Connect your account'}
-          </span>
-        </span>
-        <Settings size={16} className="shrink-0 text-muted" />
-      </button>
+          <div className="no-drag border-t border-line p-2">
+            <button
+              type="button"
+              onClick={() => openSettings(auth?.loggedIn ? 'general' : 'account')}
+              aria-label="Account and settings"
+              className="group flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors duration-100 hover:bg-hover active:bg-press"
+            >
+              <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--fg)_10%,transparent)] text-xs font-semibold text-fg">
+                {email ? email.charAt(0).toUpperCase() : <UserRound size={14} className="text-muted" />}
+                <StatusDot
+                  tone={auth == null ? 'idle' : auth.loggedIn ? 'good' : 'bad'}
+                  className="absolute -bottom-px -right-px h-[9px] w-[9px] shadow-[0_0_0_2px_var(--chrome)]"
+                />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm text-fg">{email || (auth?.loggedIn ? 'Connected' : 'Not connected')}</span>
+                <span className="block truncate text-xs text-muted">
+                  {auth?.loggedIn
+                    ? auth.mode === 'apiKey'
+                      ? 'API key'
+                      : `Claude ${String(account?.subscriptionType ?? auth.subscriptionType ?? 'subscription')}`
+                    : 'Connect your account'}
+                </span>
+              </span>
+              <Settings size={15} className="shrink-0 text-muted transition-colors group-hover:text-fg" />
+            </button>
+          </div>
+        </div>
+      )}
     </aside>
   );
 }

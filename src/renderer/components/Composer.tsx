@@ -1,15 +1,45 @@
-import { ArrowUp, FolderOpen, Paperclip, ShieldCheck, Square, X } from 'lucide-react';
+import { ArrowUp, Brain, FileText, Image as ImageIcon, Paperclip, ShieldCheck, Sparkles, Square, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PermissionModeChoice } from '../../shared/types';
 import { api } from '../api';
 import { updateSettings, useStore } from '../store';
+import { useModelControls } from './Header';
 import { Dropdown, IconButton, cx } from './ui';
+import { useSlashMenu } from './extensions/SlashMenu';
 
 const MODE_OPTIONS: { value: PermissionModeChoice; label: string; hint: string }[] = [
   { value: 'default', label: 'Ask before changes', hint: 'Claude asks before editing files or running commands.' },
   { value: 'acceptEdits', label: 'Auto-accept edits', hint: 'File edits in the project are applied without asking. Commands still ask.' },
-  { value: 'plan', label: 'Plan only', hint: 'Claude explores and proposes a plan. Nothing is changed until you approve.' },
+  { value: 'plan', label: 'Plan only', hint: 'Claude explores and proposes a plan. Nothing changes until you approve it.' },
 ];
+
+const IMG = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
+
+export function AttachmentChip({ path, onRemove }: { path: string; onRemove?: () => void }) {
+  const name = path.split(/[\\/]/).pop() ?? path;
+  const ext = name.includes('.') ? name.split('.').pop()!.toUpperCase() : 'FILE';
+  return (
+    <span className="enter group/chip inline-flex h-9 max-w-[240px] items-center gap-2 rounded-md bg-hover py-1 pl-1.5 pr-1.5" title={path}>
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm bg-raised text-muted shadow-[0_0_0_1px_var(--line)]">
+        {IMG.test(name) ? <ImageIcon size={13} /> : <FileText size={13} />}
+      </span>
+      <span className="min-w-0 leading-tight">
+        <span className="block truncate text-xs font-medium text-fg">{name}</span>
+        <span className="block text-2xs text-faint">{ext}</span>
+      </span>
+      {onRemove && (
+        <button
+          type="button"
+          aria-label={`Remove ${name}`}
+          onClick={onRemove}
+          className="ml-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-xs text-muted transition-colors hover:bg-press hover:text-fg"
+        >
+          <X size={12} />
+        </button>
+      )}
+    </span>
+  );
+}
 
 export function Composer({
   onSend,
@@ -30,9 +60,11 @@ export function Composer({
   autoFocusKey: string;
   disabledReason: string | null;
 }) {
-  const settings = useStore((s) => s.settings);
+  const auth = useStore((s) => s.auth);
+  const { settings, modelOptions, effortOptions, effortSupported } = useModelControls();
   const [text, setText] = useState('');
   const ta = useRef<HTMLTextAreaElement>(null);
+  const slash = useSlashMenu(text, setText);
 
   useLayoutEffect(() => {
     const el = ta.current;
@@ -52,30 +84,24 @@ export function Composer({
     setText('');
     setAttachments([]);
   };
+  const sendHint = settings?.sendWithEnter ? 'Enter sends, Shift+Enter adds a line' : 'Ctrl+Enter sends';
 
   return (
-    <div className="mx-auto w-full max-w-[760px] px-4 pb-4">
+    <div className="mx-auto w-full max-w-[780px] px-5 pb-3 max-[900px]:px-3">
       <div
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) (e.preventDefault(), ta.current?.focus());
+        }}
         className={cx(
-          'rounded-2xl border bg-panel shadow-[0_2px_16px_rgba(0,0,0,0.05)] transition-colors',
-          'border-line-strong focus-within:border-[color-mix(in_srgb,var(--fg)_30%,transparent)]',
+          'relative rounded-xl bg-panel shadow-[var(--shadow-composer),0_0_0_1px_var(--line-strong)] transition-shadow duration-150',
+          'focus-within:shadow-[var(--shadow-composer),0_0_0_1px_color-mix(in_srgb,var(--accent)_55%,transparent),0_0_0_4px_var(--accent-soft)]',
         )}
       >
+        {slash.menu}
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-3 pt-3">
             {attachments.map((p) => (
-              <span key={p} className="inline-flex max-w-[260px] items-center gap-1.5 rounded-lg border border-line bg-bg py-1 pl-2 pr-1 text-[12.5px]">
-                <Paperclip size={12} className="shrink-0 text-muted" />
-                <span className="truncate">{p.split(/[\\/]/).pop()}</span>
-                <button
-                  type="button"
-                  aria-label="Remove attachment"
-                  onClick={() => setAttachments(attachments.filter((x) => x !== p))}
-                  className="rounded p-0.5 text-muted hover:bg-hover hover:text-fg"
-                >
-                  <X size={12} />
-                </button>
-              </span>
+              <AttachmentChip key={p} path={p} onRemove={() => setAttachments(attachments.filter((x) => x !== p))} />
             ))}
           </div>
         )}
@@ -84,18 +110,27 @@ export function Composer({
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
+            if (slash.onKeyDown(e)) return;
             const sendKey = settings?.sendWithEnter ? e.key === 'Enter' && !e.shiftKey : e.key === 'Enter' && (e.ctrlKey || e.metaKey);
             if (sendKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               submit();
             }
           }}
-          placeholder={disabledReason ?? (projectName ? `Ask Claude to work on ${projectName}…` : 'How can I help you today?')}
+          onPaste={(e) => {
+            const paths = [...e.clipboardData.files].map((f) => api.files.pathFor(f)).filter(Boolean);
+            if (paths.length) {
+              e.preventDefault();
+              setAttachments([...new Set([...attachments, ...paths])].slice(0, 20));
+            }
+          }}
+          placeholder={disabledReason ?? (projectName ? `Describe a change in ${projectName}…` : 'Ask anything…')}
           rows={1}
           aria-label="Message"
-          className="block max-h-80 w-full resize-none bg-transparent px-4 pb-2 pt-3.5 text-[15px] leading-relaxed placeholder:text-faint focus:outline-none focus-visible:outline-none"
+          aria-describedby="composer-hint"
+          className="block max-h-80 w-full resize-none bg-transparent px-4 pb-1.5 pt-3.5 text-read leading-relaxed text-fg placeholder:text-faint focus:outline-none focus-visible:outline-none"
         />
-        <div className="flex items-center gap-1 px-2 pb-2">
+        <div className="flex items-center gap-0.5 px-2 pb-2">
           <IconButton
             label="Attach files"
             onClick={async () => {
@@ -103,36 +138,56 @@ export function Composer({
               if (picked.length) setAttachments([...new Set([...attachments, ...picked])].slice(0, 20));
             }}
           >
-            <Paperclip size={17} />
+            <Paperclip size={16} />
           </IconButton>
-          {projectName && (
+          {projectName && settings && (
+            <Dropdown
+              label="Permission mode"
+              up
+              icon={<ShieldCheck size={14} />}
+              value={settings.permissionMode}
+              options={MODE_OPTIONS}
+              heading="When Claude wants to change things"
+              onChange={(v) => updateSettings({ permissionMode: v })}
+            />
+          )}
+          <div className="flex-1" />
+          {settings && auth?.loggedIn && (
             <>
-              <span className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] text-muted" title="Claude works inside this folder">
-                <FolderOpen size={14} />
-                <span className="max-w-[160px] truncate">{projectName}</span>
-              </span>
-              {settings && (
+              <Dropdown
+                label="Model"
+                align="right"
+                up
+                icon={<Sparkles size={13} />}
+                value={settings.model ?? ''}
+                options={modelOptions}
+                heading="Model"
+                onChange={(v) => updateSettings({ model: v || null })}
+              />
+              {effortSupported && (
                 <Dropdown
-                  label="Permission mode"
+                  label="Thinking effort"
+                  align="right"
                   up
-                  icon={<ShieldCheck size={14} />}
-                  value={settings.permissionMode}
-                  options={MODE_OPTIONS}
-                  onChange={(v) => updateSettings({ permissionMode: v })}
+                  icon={<Brain size={13} />}
+                  value={settings.effort}
+                  options={effortOptions}
+                  heading="Thinking effort"
+                  onChange={(v) => updateSettings({ effort: v })}
                 />
               )}
             </>
           )}
-          <div className="ml-auto">
+          <div className="ml-1.5">
             {running ? (
               <button
                 type="button"
                 onClick={onStop}
                 aria-label="Stop"
-                title="Stop (Esc)"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-fg text-bg transition-opacity hover:opacity-85"
+                data-tip="Stop (Esc)"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-fg text-bg transition-[opacity,transform] duration-100 hover:opacity-85 active:scale-95"
               >
-                <Square size={12} fill="currentColor" />
+                <Square size={11} fill="currentColor" strokeWidth={0} />
               </button>
             ) : (
               <button
@@ -140,16 +195,23 @@ export function Composer({
                 onClick={submit}
                 disabled={!canSend}
                 aria-label="Send"
-                title={settings?.sendWithEnter ? 'Send (Enter)' : 'Send (Ctrl+Enter)'}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-30"
+                data-tip={settings?.sendWithEnter ? 'Send (Enter)' : 'Send (Ctrl+Enter)'}
+                className={cx(
+                  'inline-flex h-8 w-8 items-center justify-center rounded-md transition-[background-color,color,transform,box-shadow] duration-150 active:scale-95',
+                  canSend
+                    ? 'bg-accent text-accent-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] hover:bg-accent-hover'
+                    : 'bg-hover text-faint',
+                )}
               >
-                <ArrowUp size={17} strokeWidth={2.4} />
+                <ArrowUp size={16} strokeWidth={2.25} />
               </button>
             )}
           </div>
         </div>
       </div>
-      <p className="mt-2 text-center text-[11.5px] text-faint">Claude can make mistakes. Review changes before you rely on them.</p>
+      <p id="composer-hint" className="mt-2 text-center text-2xs text-faint max-[900px]:hidden">
+        {sendHint}. Claude can make mistakes, so check its work.
+      </p>
     </div>
   );
 }

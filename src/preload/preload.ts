@@ -7,13 +7,31 @@ import type {
   AppSettings,
   AuthStatus,
   ChatMessage,
+  CliResult,
   Conversation,
+  DiagEntry,
+  ExtScope,
+  ExtensionLists,
   FileEntry,
+  HookEntry,
+  HooksFile,
+  InspectResult,
+  McpScope,
+  McpServerEntry,
+  McpServerInput,
   ModelOption,
+  PermissionAnswer,
+  PluginCatalog,
   Project,
   SearchHit,
   SendPayload,
+  SettingsScopeChoice,
+  TrustReview,
+  TrustState,
 } from '../shared/types.js';
+
+type Pid = string | null;
+type PluginScope = 'user' | 'project' | 'local';
 
 const inv = <T>(channel: string, arg?: unknown) => ipcRenderer.invoke(channel, arg) as Promise<T>;
 
@@ -57,13 +75,70 @@ const api = {
     send: (p: SendPayload) => inv<{ userMessage: ChatMessage }>('agent:send', p),
     stop: (conversationId: string) => inv<boolean>('agent:stop', conversationId),
     running: () => inv<string[]>('agent:running'),
-    answer: (requestId: string, decision: 'allow' | 'allowSession' | 'deny') =>
-      inv<boolean>('agent:permission', { requestId, decision }),
+    answer: (a: PermissionAnswer) => inv<boolean>('agent:permission', a),
+    inspect: (projectId: Pid, force = false) => inv<InspectResult>('agent:inspect', { projectId, force }),
+    rewind: (conversationId: string, messageId: string, dryRun: boolean) =>
+      inv<{ canRewind: boolean; error?: string; filesChanged?: string[]; insertions?: number; deletions?: number; notRestorable?: string[] }>('agent:rewind', { conversationId, messageId, dryRun }),
+    chatGrants: (conversationId: string) => inv<{ rules: string[]; dirs: string[] }>('agent:chatGrants', conversationId),
+    clearChatGrants: (conversationId: string) => inv<void>('agent:clearChatGrants', conversationId),
     onEvent: (cb: (e: AgentEvent) => void) => {
       const listener = (_: unknown, e: AgentEvent) => cb(e);
       ipcRenderer.on('agent:event', listener);
       return () => ipcRenderer.removeListener('agent:event', listener);
     },
+  },
+  trust: {
+    state: (projectId: string) => inv<TrustState>('trust:state', projectId),
+    review: (projectId: string) => inv<{ state: TrustState; review: TrustReview }>('trust:review', projectId),
+    /** opens a native confirmation dialog in the main process */
+    grant: (projectId: string) => inv<boolean>('trust:grant', projectId),
+    revoke: (projectId: string) => inv<void>('trust:revoke', projectId),
+  },
+  ext: {
+    list: (projectId: Pid) => inv<ExtensionLists>('ext:list', projectId),
+    saveSkill: (p: { projectId: Pid; scope: ExtScope; name: string; description: string; allowedTools: string; model: string; body: string; replaces?: string }) =>
+      inv<string>('ext:saveSkill', p),
+    saveAgent: (p: { projectId: Pid; scope: ExtScope; name: string; description: string; tools: string; model: string; body: string; replaces?: string }) =>
+      inv<string>('ext:saveAgent', p),
+    saveCommand: (p: {
+      projectId: Pid;
+      scope: ExtScope;
+      name: string;
+      description: string;
+      argumentHint: string;
+      allowedTools: string;
+      model: string;
+      body: string;
+      replaces?: string;
+    }) => inv<string>('ext:saveCommand', p),
+    remove: (p: { projectId: Pid; kind: 'skill' | 'agent' | 'command'; scope: ExtScope; name: string }) => inv<void>('ext:delete', p),
+  },
+  hooks: {
+    read: (projectId: Pid, scope: SettingsScopeChoice) => inv<HooksFile>('hooks:read', { projectId, scope }),
+    /** new commands are confirmed in a native dialog */
+    write: (projectId: Pid, scope: SettingsScopeChoice, hooks: HookEntry[]) => inv<CliResult>('hooks:write', { projectId, scope, hooks }),
+  },
+  mcp: {
+    list: (projectId: Pid) => inv<McpServerEntry[]>('mcp:list', projectId),
+    save: (projectId: Pid, server: McpServerInput) => inv<CliResult>('mcp:save', { projectId, server }),
+    remove: (projectId: Pid, scope: McpScope, name: string) => inv<CliResult>('mcp:remove', { projectId, scope, name }),
+    login: (projectId: Pid, name: string) => inv<CliResult>('mcp:login', { projectId, name }),
+    logout: (projectId: Pid, name: string) => inv<CliResult>('mcp:logout', { projectId, name }),
+  },
+  plugins: {
+    catalog: (projectId: Pid) => inv<PluginCatalog>('plugins:catalog', projectId),
+    details: (projectId: Pid, id: string) => inv<string>('plugins:details', { projectId, id }),
+    install: (projectId: Pid, id: string, scope: PluginScope) => inv<CliResult>('plugins:install', { projectId, id, scope }),
+    uninstall: (projectId: Pid, id: string, scope: PluginScope) => inv<CliResult>('plugins:uninstall', { projectId, id, scope }),
+    setEnabled: (projectId: Pid, id: string, scope: PluginScope, enabled: boolean) => inv<CliResult>('plugins:setEnabled', { projectId, id, scope, enabled }),
+    update: (projectId: Pid, id: string) => inv<CliResult>('plugins:update', { projectId, id }),
+    addMarketplace: (projectId: Pid, source: string, scope: PluginScope) => inv<CliResult>('market:add', { projectId, source, scope }),
+    removeMarketplace: (projectId: Pid, name: string) => inv<CliResult>('market:remove', { projectId, name }),
+    updateMarketplace: (projectId: Pid, name: string | null) => inv<CliResult>('market:update', { projectId, name }),
+  },
+  diag: {
+    list: () => inv<DiagEntry[]>('diag:list'),
+    clear: () => inv<void>('diag:clear'),
   },
   files: {
     pick: () => inv<string[]>('dialog:pickFiles'),

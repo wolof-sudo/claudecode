@@ -32,7 +32,7 @@ Open **Settings → Account** (or click *Connect* on the start screen). There ar
 | | Claude subscription | Anthropic API key |
 |---|---|---|
 | Billing | Counts against your Claude Pro/Max/… plan limits | Billed per token to your Claude Console account |
-| How it works | **Connect Claude account** opens Claude Code’s own `claude auth login` in a console window. You sign in on Anthropic’s website in your browser (paste the code into the console window if the browser shows one). Claude Code stores its credentials itself in `%USERPROFILE%\.claude\.credentials.json`. | Paste a Console key (`sk-ant-…`). It is encrypted with Electron `safeStorage` (DPAPI on Windows) and only passed to the local Claude Code process as an environment variable. |
+| How it works | **Connect Claude account** opens Claude Code’s own `claude auth login` in a console window. You sign in on Anthropic’s website in your browser (paste the code into the console window if the browser shows one). Claude Code stores its credentials itself in `%USERPROFILE%\.claude\.credentials.json`. | Paste a Console key (`sk-ant-…`). It is encrypted with Electron `safeStorage` (DPAPI on Windows). Claude Code gets only a random token for a local relay in Atelier, which adds the key to each request. |
 | What Atelier sees | Nothing secret. It only asks `claude auth status` whether a login exists. | The encrypted blob; the key is decrypted only in the main process. |
 
 **Disconnect** runs `claude auth logout`, **Re-authenticate** runs the sign-in again.
@@ -67,15 +67,17 @@ approval first) — otherwise you would be “offering Claude.ai login” in a t
 - **Stop** (Esc) interrupts the agent. **Retry** regenerates the last answer, **Edit** resends a message;
   both fork the Claude Code session at the right point.
 - Chats, projects and settings persist across restarts; sessions continue where they stopped.
-- Shortcuts: `Ctrl+N` new chat · `Ctrl+K` search · `Ctrl+B` sidebar · `Ctrl+,` settings · `Enter` / `Esc`
-  allow / deny a permission request.
+- Shortcuts: `Ctrl+N` new chat, `Ctrl+K` (or `Ctrl+Shift+P`) command palette for chats, projects and actions,
+  `Ctrl+B` sidebar, `Ctrl+,` settings, `Enter` / `Esc` allow / deny a permission request. Right-click a chat or
+  project for its actions.
 
 ## Features
 
 - Electron app (secure: `contextIsolation`, `sandbox`, no `nodeIntegration`, strict preload API, zod-validated
   IPC, CSP, navigation and pop-ups blocked)
-- Claude-Desktop-style UI in React + Tailwind, light / dark / system theme, native Windows title-bar controls,
-  remembered window size and position
+- Own design system (graphite neutrals, verdigris accent, Segoe UI Variable / Cascadia Code) in React + Tailwind:
+  light / dark / system theme, command palette, context menus, tooltips, animated but reduced-motion aware,
+  native Windows title-bar controls, remembered window size and position
 - Sidebar: new chat, search (titles and content), starred, projects with their chats, recents, collapse
 - Streaming Markdown with syntax-highlighted code blocks and copy buttons
 - Attachments via button or drag & drop
@@ -86,8 +88,18 @@ approval first) — otherwise you would be “offering Claude.ai login” in a t
   deny; per-category policy (edits, terminal, web, other) in Settings. Bypass mode is never used.
 - File-change tracking through the SDK’s `PreToolUse` / `PostToolUse` hooks (added / modified with unified diffs)
 - Local persistence with SQLite (`node:sqlite`, no native module); SDK session ids for continuation and forking
-- Settings: General, Appearance, Account, Models, Thinking effort, Permissions, Projects (incl. CLAUDE.md editor),
-  Storage, About
+- Settings: General, Appearance, Account, Models, Thinking effort, Permissions, Projects (incl. CLAUDE.md editor
+  and project trust), Storage, About
+- **Claude Code extensions** (Settings → Claude Code), all through Claude Code's own files and commands:
+  plugins and marketplaces, MCP servers (stdio / HTTP / SSE, live status, OAuth sign-in), skills, subagents,
+  slash commands, hooks, diagnostics. See [PLUGIN_SYSTEM.md](PLUGIN_SYSTEM.md) and [MCP_GUIDE.md](MCP_GUIDE.md).
+- `/` autocomplete with every command Claude Code offers in the chat (built-in, custom, plugin, skills)
+- Claude's multiple-choice questions (`AskUserQuestion`) and plan approval (`ExitPlanMode`) as cards
+- "Restore files" on a message (Claude Code file checkpoints), token / context usage under answers
+- **Project trust gate**: a repository's hooks, MCP servers, permission rules, skills, agents, commands and
+  CLAUDE.md only load after you review and trust them; changes ask again. See [SECURITY.md](SECURITY.md).
+
+What exactly works and how it was tested: [FEATURE_COMPATIBILITY.md](FEATURE_COMPATIBILITY.md).
 
 ## Develop
 
@@ -117,6 +129,22 @@ src/shared/      shared types
 tests/           mock model server + end-to-end tests
 ```
 
+## Mascot
+
+Klötzli, a small ochre block with a beret, is Atelier's mascot and app icon. One colour
+(`--mascot`, `#B8752A`, in `src/renderer/components/mascot/mascot.css`), face cut out of the body,
+nine states: default, happy, thinking, working, waiting, sleeping, error, celebrating, curious.
+
+```bash
+npm run mascot       # regenerate src/renderer/assets/mascot/*.svg and build/icon*.svg
+npm run icons        # also rasterise build/icon.png and build/icon.ico (Linux: xvfb-run -a npm run icons)
+```
+
+The SVGs are generated by `scripts/mascot/build-mascot.mjs`; edit the geometry there, not the files.
+In the UI use `<Mascot state="thinking" size={32} animated />` or the ready-made pieces in
+`components/mascot/MascotParts.tsx`. Animations are CSS only, opt-in, paused while the window is hidden
+and off under "reduce motion".
+
 ## Build the Windows installer
 
 ```bash
@@ -139,11 +167,20 @@ The tests run the **real** Agent SDK and the **real** Claude Code binary against
 Messages API (`tests/mock-anthropic.mjs`), so they need no account and cost nothing.
 
 ```bash
+npm run lint
+npm run test:unit    # 72 unit tests (plain Node): paths, links/junctions, Windows names, front matter,
+                     # trust fingerprint, env sanitising, MCP/plugin parsing, IPC schemas, hooks editing
 npm run build
+npm run test:features # 31 checks against the real Claude Code binary: trust gate, slash commands, skills,
+                      # agents, MCP connect/fail/tool call, hooks, questions, plan approval, rewind,
+                      # parallel chats, resume after restart, plugin marketplace install/disable/uninstall
+npm run test:audit   # security checks from AUDIT_REPORT.md (C and D are known open findings)
 npm run test:agent   # 24 checks: streaming, Write/Edit/Bash, permissions allow/deny, acceptEdits,
                      # stop, session continuation, edit/regenerate forks, persistence, search, key storage
 npm run test:ui      # 15 checks: drives the built UI over DevTools, restarts the app, saves screenshots
+node tests/ui.visual.mjs  # seeds a realistic workspace and screenshots every main screen, light + dark, 900–2560 px
 node tests/smoke-packaged.mjs release/win-unpacked/Atelier.exe   # packaged-app smoke test
+npm run test:mascot  # mascot SVGs, <Mascot> component, its CSS and the app icon (no build needed)
 ```
 
 What the tests cannot cover: real model quality, and the interactive browser sign-in of subscription mode
@@ -151,14 +188,16 @@ What the tests cannot cover: real model quality, and the interactive browser sig
 
 ## Known limitations
 
-- **Unsigned installer** → SmartScreen warning. Code signing needs a certificate.
+- **Unsigned installer** → SmartScreen warning. Signing is set up in CI and needs the owner's certificate
+  (`WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD`, see SECURITY.md §7).
 - **No auto-update** yet.
-- **Changed-files panel** tracks edits made with Claude’s file tools. Files deleted or moved through shell
-  commands are not listed there (they still appear in the command’s output).
+- **Changed-files panel** tracks edits made with Claude’s file tools and files that terminal commands
+  created, changed, deleted or moved. Not covered: background processes that keep writing after a command
+  returns, files over 2 MB (listed, not restorable) and folders like `node_modules` and `.git`.
 - **Subscription sign-in** opens a console window (Claude Code’s own flow) instead of an in-app dialog — by
   design, so the app never touches credentials.
-- `AskUserQuestion` (Claude asking multiple-choice questions mid-task) is disabled; Claude asks in plain text
-  instead.
+- In API-key mode Claude Code only gets a token for a local relay, never the key itself. While Atelier runs,
+  a command could still use that token to send API requests (see SECURITY.md §3).
 - Conversation titles come from the first message (no extra model call).
 - Costs shown by the SDK are estimates and are not displayed for subscription use.
 - Only Windows x64 is packaged; the code runs on macOS/Linux in development.

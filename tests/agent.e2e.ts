@@ -1,7 +1,7 @@
 // End-to-end test of the main-process agent layer, run inside Electron:
 // real Agent SDK + real Claude Code binary, mock model server (tests/mock-anthropic.mjs).
 import { app, safeStorage } from 'electron';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgentEvent, ChatMessage } from '../src/shared/types';
@@ -16,7 +16,7 @@ const check = (name: string, ok: boolean, info?: string) => {
 };
 
 app.whenReady().then(async () => {
-  const root = path.join(os.tmpdir(), `atelier-e2e-${Date.now()}`);
+  const root = path.join(realpathSync.native(os.tmpdir()), `atelier-e2e-${Date.now()}`);
   const proj = path.join(root, 'project');
   mkdirSync(proj, { recursive: true });
   const store = new Store(path.join(root, 'test.sqlite'));
@@ -54,7 +54,7 @@ app.whenReady().then(async () => {
     if (process.platform === 'linux' && !(await safeStorage.isAsyncEncryptionAvailable())) safeStorage.setUsePlainTextEncryption(true);
     await auth.setApiKey('sk-ant-test-000000000000000000000000');
     const env = await auth.childEnv();
-    check('API key only reaches the child env', env.ANTHROPIC_API_KEY?.startsWith('sk-ant-test') === true);
+    check('child env gets a relay token, never the real key (audit C)', env.ANTHROPIC_API_KEY?.startsWith('atelier-relay-') === true && !JSON.stringify(env).includes('sk-ant-test') && env.ANTHROPIC_BASE_URL?.startsWith('http://127.0.0.1:') === true);
     check('API key is stored encrypted', !(store.getKv('apiKey.encrypted') ?? '').includes('sk-ant'));
     const st = await auth.status();
     check('auth status (api key mode)', st.loggedIn && st.method === 'api_key', JSON.stringify({ ...st, cliVersion: st.cliVersion }));
@@ -151,6 +151,10 @@ app.whenReady().then(async () => {
 
   const failed = results.filter((r) => !r.ok).length;
   console.log(`\n${results.length - failed}/${results.length} passed`);
-  rmSync(root, { recursive: true, force: true });
+  try {
+    rmSync(root, { recursive: true, force: true });
+  } catch {
+    /* Windows: Claude Code may still hold a file for a moment */
+  }
   app.exit(failed ? 1 : 0);
 });
