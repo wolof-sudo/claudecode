@@ -1,7 +1,7 @@
 // End-to-end test of the main-process agent layer, run inside Electron:
 // real Agent SDK + real Claude Code binary, mock model server (tests/mock-anthropic.mjs).
 import { app, safeStorage } from 'electron';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgentEvent, ChatMessage } from '../src/shared/types';
@@ -16,7 +16,7 @@ const check = (name: string, ok: boolean, info?: string) => {
 };
 
 app.whenReady().then(async () => {
-  const root = path.join(os.tmpdir(), `atelier-e2e-${Date.now()}`);
+  const root = path.join(realpathSync.native(os.tmpdir()), `atelier-e2e-${Date.now()}`);
   const proj = path.join(root, 'project');
   mkdirSync(proj, { recursive: true });
   const store = new Store(path.join(root, 'test.sqlite'));
@@ -151,6 +151,10 @@ app.whenReady().then(async () => {
 
   const failed = results.filter((r) => !r.ok).length;
   console.log(`\n${results.length - failed}/${results.length} passed`);
-  rmSync(root, { recursive: true, force: true });
+  try {
+    rmSync(root, { recursive: true, force: true });
+  } catch {
+    /* Windows: Claude Code may still hold a file for a moment */
+  }
   app.exit(failed ? 1 : 0);
 });

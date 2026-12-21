@@ -2,7 +2,7 @@
 // Same harness as agent.e2e.ts: real Agent SDK + real Claude Code binary, mock model.
 // Each check states the SECURE expectation; a FAIL means the weakness is present.
 import { app, safeStorage } from 'electron';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgentEvent } from '../src/shared/types';
@@ -17,7 +17,7 @@ const check = (name: string, ok: boolean, info?: string) => {
 };
 
 app.whenReady().then(async () => {
-  const root = path.join(os.tmpdir(), `atelier-audit-${Date.now()}`);
+  const root = path.join(realpathSync.native(os.tmpdir()), `atelier-audit-${Date.now()}`);
   mkdirSync(root, { recursive: true });
   const store = new Store(path.join(root, 'test.sqlite'));
   const auth = new Auth(store, '0.0.0-audit');
@@ -189,6 +189,10 @@ app.whenReady().then(async () => {
 
   const failed = results.filter((r) => !r.ok).length;
   console.log(`\n${results.length - failed}/${results.length} secure expectations met`);
-  rmSync(root, { recursive: true, force: true });
+  try {
+    rmSync(root, { recursive: true, force: true });
+  } catch {
+    /* Windows: Claude Code may still hold a file for a moment */
+  }
   app.exit(0);
 });

@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell, type IpcMainInvokeEvent } from 'electron';
-import { existsSync, mkdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { z } from 'zod';
@@ -268,7 +268,14 @@ function registerIpc() {
   handle('projects:add', none, async () => {
     const r = await dialog.showOpenDialog(win!, { title: 'Open a project folder', properties: ['openDirectory', 'createDirectory'] });
     if (r.canceled || !r.filePaths[0]) return null;
-    const p = r.filePaths[0];
+    // the real, long path: Windows 8.3 short names (C:\\PROGRA~1) or a different
+    // letter case would make Claude Code treat files in the project as outside it
+    let p = r.filePaths[0];
+    try {
+      p = realpathSync.native(p);
+    } catch {
+      /* keep what the dialog returned */
+    }
     return store.upsertProject(p, path.basename(p) || p);
   });
   handle('projects:rename', z.object({ id, name: z.string().min(1).max(120) }), ({ id, name }) => store.renameProject(id, name));

@@ -4,7 +4,7 @@
 // plugins and checkpoints are what the real binary loads and does.
 //   node tests/run-e2e.mjs features
 import { app, safeStorage } from 'electron';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgentEvent, PermissionRequest } from '../src/shared/types';
@@ -28,7 +28,7 @@ function write(file: string, content: string) {
 }
 
 app.whenReady().then(async () => {
-  const root = path.join(os.tmpdir(), `atelier-features-${Date.now()}`);
+  const root = path.join(realpathSync.native(os.tmpdir()), `atelier-features-${Date.now()}`);
   mkdirSync(root, { recursive: true });
   const store = new Store(path.join(root, 'test.sqlite'));
   const auth = new Auth(store, '0.0.0-features');
