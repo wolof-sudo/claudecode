@@ -10,6 +10,7 @@ import type {
   CliResult,
   Conversation,
   DiagEntry,
+  ExportImport,
   ExtScope,
   ExtensionLists,
   FileEntry,
@@ -17,6 +18,7 @@ import type {
   HooksFile,
   InspectResult,
   LiveState,
+  LocalScan,
   McpScope,
   McpServerEntry,
   McpServerInput,
@@ -72,6 +74,12 @@ const api = {
     remove: (id: string) => inv<void>('conv:delete', id),
     messages: (id: string) => inv<ChatMessage[]>('conv:messages', id),
     search: (q: string) => inv<SearchHit[]>('conv:search', q),
+  },
+  history: {
+    /** adds the Claude Code chats of this computer (terminal, VS Code, Claude Desktop) */
+    scan: () => inv<LocalScan>('history:scan'),
+    /** opens a file dialog for the claude.ai data export */
+    importExport: () => inv<ExportImport>('history:importExport'),
   },
   agent: {
     send: (p: SendPayload) => inv<{ userMessage: ChatMessage }>('agent:send', p),

@@ -67,6 +67,9 @@ approval first) — otherwise you would be “offering Claude.ai login” in a t
 - **Stop** (Esc) interrupts the agent. **Retry** regenerates the last answer, **Edit** resends a message;
   both fork the Claude Code session at the right point.
 - Chats, projects and settings persist across restarts; sessions continue where they stopped.
+- Claude Code chats that already exist on the computer (terminal, VS Code, Claude Desktop's Code tab) show up with their
+  project and continue in the same session. claude.ai chats and projects are imported from claude.ai's own data export
+  (Settings → Import chats).
 - **While Claude works** you can keep writing: Enter puts the message in line and it is sent when the turn ends. If the
   turn fails or you stop it, waiting messages go back into the message box. Unsent text belongs to its chat.
 - **`@`** in a project chat lists project files to mention; **screenshots** can be pasted straight into the message box.
@@ -125,6 +128,7 @@ Project layout:
 ```
 src/main/        Electron main process
   main.ts          window, lifecycle, IPC (validated)
+  history.ts       chats from outside Atelier (transcripts.ts: Claude Code, claudeAiExport.ts: claude.ai)
   agent.ts         Claude Agent SDK integration: query(), streaming, permissions, hooks, sessions
   auth.ts          subscription login via the Claude Code CLI, API key in safeStorage
   claudeBinary.ts  locating/running the bundled Claude Code binary

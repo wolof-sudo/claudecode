@@ -10,6 +10,7 @@ import { Auth } from './auth.js';
 import { sdkVersion } from './claudeBinary.js';
 import { Store } from './db.js';
 import { deleteExtension, listExtensions, readHooks, saveAgent, saveCommand, saveSkill, writeHooks } from './extensions.js';
+import { History } from './history.js';
 import * as S from './ipcSchemas.js';
 import { listMcpServers, loginMcpServer, logoutMcpServer, removeMcpServer, saveMcpServer } from './mcp.js';
 import { notificationFor } from './notifications.js';
@@ -29,6 +30,7 @@ let store: Store;
 let auth: Auth;
 let agent: AgentManager;
 let plugins: PluginManager;
+let history: History;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -64,6 +66,7 @@ function init() {
     },
     confirmProjectTrust,
   );
+  history = new History(store, { userData, projects: path.join(app.getPath('documents'), 'Claude Projects') });
   plugins = new PluginManager(() => auth.childEnv());
   try {
     // pasted images that were never sent; sent ones were copied into their chat
@@ -367,14 +370,20 @@ function registerIpc() {
     store.deleteConversation(cid);
     agent.cleanupConversation(cid);
   });
-  handle('conv:messages', id, (cid) => store.listMessages(cid));
+  handle('conv:messages', id, async (cid) => {
+    await history.load(cid);
+    return store.listMessages(cid);
+  });
   handle('conv:search', z.string().min(1).max(200), (q) => store.searchConversations(q));
 
   // agent
   handle(
     'agent:send',
     S.sendPayload,
-    (payload) => agent.send(payload),
+    async (payload) => {
+      await history.beforeSend(payload.conversationId);
+      return agent.send(payload);
+    },
   );
   handle('agent:stop', id, (cid) => agent.stop(cid));
   handle('agent:live', none, () => agent.liveStates());
@@ -383,6 +392,27 @@ function registerIpc() {
   handle('agent:rewind', S.rewindQuery, ({ conversationId, messageId, dryRun }) => agent.rewindFiles(conversationId, messageId, dryRun));
   handle('agent:chatGrants', id, (cid) => agent.chatGrants(cid));
   handle('agent:clearChatGrants', id, (cid) => agent.clearChatGrants(cid));
+
+  // chats from outside Atelier
+  handle('history:scan', none, () => history.scanLocal());
+  handle('history:importExport', none, async () => {
+    const r = await dialog.showOpenDialog(win!, {
+      title: 'Choose your claude.ai data export',
+      defaultPath: app.getPath('downloads'),
+      filters: [{ name: 'claude.ai export', extensions: ['zip', 'json'] }],
+      properties: ['openFile', 'multiSelections'],
+    });
+    if (r.canceled || !r.filePaths.length) return { cancelled: true, added: 0, updated: [], unchanged: 0, empty: 0, projects: 0 };
+    return history.importExport(r.filePaths, (chats, projects, folder) =>
+      confirmNative({
+        title: 'Import from claude.ai?',
+        message: `Import ${chats} ${chats === 1 ? 'chat' : 'chats'} and ${projects.length} ${projects.length === 1 ? 'project' : 'projects'}?`,
+        detail: `Each project gets its own folder in ${folder}, with its instructions as CLAUDE.md:\n\n${projects.map((p) => `• ${p}`).join('\n')}`,
+        ok: 'Import',
+        type: 'question',
+      }),
+    );
+  });
 
   registerExtensionIpc();
 

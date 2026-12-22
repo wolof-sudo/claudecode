@@ -1,5 +1,5 @@
 // Ctrl+K: one place to jump to any chat, project or action.
-import { FileDiff, Folder, FolderPlus, MessageSquare, Monitor, Moon, PanelLeft, Plus, Search, Settings, Sun, type LucideIcon } from 'lucide-react';
+import { FileDiff, Folder, FolderPlus, Import, MessageSquare, Monitor, Moon, PanelLeft, Plus, Search, Settings, Sun, type LucideIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SearchHit } from '../../shared/types';
 import { api } from '../api';
@@ -65,6 +65,7 @@ export function CommandPalette() {
     const actions: Item[] = [
       { id: 'a-new', section: 'Actions', label: 'New chat', icon: Plus, shortcut: 'Ctrl N', run: () => newChat(null) },
       { id: 'a-folder', section: 'Actions', label: 'Open project folder…', icon: FolderPlus, run: () => void addProject() },
+      { id: 'a-import', section: 'Actions', label: 'Import chats from claude.ai…', icon: Import, run: () => openSettings('import') },
       { id: 'a-settings', section: 'Actions', label: 'Open settings', icon: Settings, shortcut: 'Ctrl ,', run: () => openSettings() },
       {
         id: 'a-sidebar',
