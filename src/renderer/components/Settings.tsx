@@ -20,12 +20,11 @@ import {
   UserRound,
   X,
   FolderGit2,
-  type LucideIcon,
-} from 'lucide-react';
+  type LucideIcon, Import } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { AppInfo, Policy, Project, Theme } from '../../shared/types';
 import { api } from '../api';
-import { askConfirm, errMsg, refreshAuth, refreshProjects, setState, toast, updateSettings, revealProject, useStore } from '../store';
+import { askConfirm, errMsg, refreshAuth, refreshProjects, setState, toast, updateSettings, revealProject, useStore, importClaudeAi, scanHistory } from '../store';
 import { effortFor } from '../lib/composer';
 import { useModelControls } from './Header';
 import { Mascot } from './mascot/Mascot';
@@ -34,7 +33,7 @@ import { Button, Dialog, Dropdown, IconButton, Kbd, Segmented, Spinner, StatusDo
 import { EXTENSION_TITLES, ExtensionSection, isExtensionSection, type ExtensionSectionId } from './extensions/ExtensionSection';
 import { TrustPanel } from './extensions/TrustPanel';
 
-type SectionId = 'general' | 'appearance' | 'shortcuts' | 'account' | 'models' | 'permissions' | 'projects' | 'storage' | 'about' | ExtensionSectionId;
+type SectionId = 'general' | 'appearance' | 'shortcuts' | 'account' | 'models' | 'permissions' | 'projects' | 'import' | 'storage' | 'about' | ExtensionSectionId;
 
 const GROUPS: { label: string; items: [SectionId, string, LucideIcon][] }[] = [
   {
@@ -68,6 +67,7 @@ const GROUPS: { label: string; items: [SectionId, string, LucideIcon][] }[] = [
     label: 'Workspace',
     items: [
       ['projects', 'Projects', FolderGit2],
+      ['import', 'Import chats', Import],
       ['diagnostics', 'Diagnostics', Activity],
       ['storage', 'Storage', HardDrive],
       ['about', 'About', Info],
@@ -86,6 +86,7 @@ const TITLES: Record<SectionId, [string, string?]> = {
     'Rules applied through Claude Code’s own permission system. Reading files inside the open project is always allowed, and Claude Code’s built-in safety checks still apply. Atelier never turns permission checks off.',
   ],
   projects: ['Projects', 'Removing a project only removes it from Atelier. Files on disk are not touched.'],
+  import: ['Import chats', 'Chats you already had with Claude outside Atelier.'],
   storage: ['Storage', 'Everything Atelier keeps lives on this computer.'],
   about: ['About Atelier'],
   ...EXTENSION_TITLES,
@@ -374,6 +375,70 @@ function ProjectsSection() {
   );
 }
 
+/* ---------------------------------------------------------------- import */
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+function ImportSection() {
+  const local = useStore((s) => s.localChats);
+  const [busy, setBusy] = useState<'scan' | 'export' | null>(null);
+  const [result, setResult] = useState<string | null>(null);
+  return (
+    <div>
+      <Group title="Claude Code on this computer">
+        <Row
+          title={local?.error ? 'Could not read the chats' : local ? `${plural(local.total, 'chat')} in Atelier` : 'Looking for chats…'}
+          desc={local?.error ?? 'Chats from the terminal, VS Code and the Code tab of the Claude app appear in Atelier by themselves, in the project they belong to, and can be continued.'}
+        >
+          <Button
+            loading={busy === 'scan'}
+            onClick={async () => {
+              setBusy('scan');
+              const r = await scanHistory();
+              setBusy(null);
+              if (r) toast(r.added ? `${plural(r.added, 'new chat')} found` : 'No new chats found');
+            }}
+          >
+            Look again
+          </Button>
+        </Row>
+      </Group>
+      <Group title="claude.ai and the Claude app">
+        <Row title="1. Request your data" desc="On claude.ai, open Settings → Privacy and choose “Export data”. This works in the browser and the desktop app, not on a phone. You get an e-mail with a download link that is valid for 24 hours.">
+          <Button onClick={() => void api.openExternal('https://claude.ai/settings/data-privacy-controls')}>Open claude.ai</Button>
+        </Row>
+        <Row title="2. Import the file" desc="Choose the ZIP file from that e-mail. If there are several, select them all together.">
+          <Button
+            variant="primary"
+            loading={busy === 'export'}
+            onClick={async () => {
+              setBusy('export');
+              setResult(null);
+              const r = await importClaudeAi();
+              setBusy(null);
+              if (!r) return;
+              const parts = [`${plural(r.added, 'chat')} and ${plural(r.projects, 'project')} imported.`];
+              if (r.updated.length) parts.push(`${plural(r.updated.length, 'chat')} updated.`);
+              if (r.unchanged) parts.push(`${r.unchanged} already here.`);
+              if (r.empty) parts.push(`${r.empty} without messages left out.`);
+              setResult(parts.join(' '));
+            }}
+          >
+            Choose file…
+          </Button>
+        </Row>
+      </Group>
+      {result && (
+        <p role="status" className="mt-3 text-sm text-fg">
+          {result}
+        </p>
+      )}
+      <Note>
+        The export is a copy: new claude.ai chats only appear after another export, and nothing you write here goes back to claude.ai. Files you had attached there are not part of it. When you continue an imported chat, Claude gets its earlier messages (in very long chats, the newest part).
+      </Note>
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------- appearance */
 function ThemeTile({ value, current, label, onPick }: { value: Theme; current: Theme; label: string; onPick: (t: Theme) => void }) {
   const swatch = (dark: boolean) => (
@@ -618,6 +683,7 @@ export function SettingsModal() {
             )}
 
             {section === 'projects' && <ProjectsSection />}
+            {section === 'import' && <ImportSection />}
             {isExtensionSection(section) && <ExtensionSection id={section} />}
 
             {section === 'storage' && (

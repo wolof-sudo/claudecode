@@ -138,6 +138,24 @@ function Section({ title, children, action }: { title: string; children: React.R
   );
 }
 
+/** A long list starts short; `keep` is always visible. */
+function ShortList<T>({ items, max, keep, children }: { items: T[]; max: number; keep?: (t: T) => boolean; children: (t: T) => React.ReactNode }) {
+  const [all, setAll] = useState(false);
+  // two more are shown rather than hidden behind a button of the same size
+  const short = !all && items.length > max + 2;
+  const shown = short ? items.filter((t, i) => i < max || keep?.(t)) : items;
+  return (
+    <>
+      {shown.map(children)}
+      {shown.length < items.length && (
+        <button type="button" onClick={() => setAll(true)} className="flex h-8 w-full items-center rounded-md px-2.5 text-left text-sm text-faint hover:bg-hover hover:text-muted">
+          Show {items.length - shown.length} more
+        </button>
+      )}
+    </>
+  );
+}
+
 function ProjectRow({ p, convs }: { p: Project; convs: Conversation[] }) {
   const currentId = useStore((s) => s.currentId);
   const running = useStore((s) => s.running);
@@ -190,9 +208,9 @@ function ProjectRow({ p, convs }: { p: Project; convs: Conversation[] }) {
                 Start the first chat
               </button>
             )}
-            {convs.map((c) => (
-              <ConvRow key={c.id} c={c} active={c.id === currentId} running={!!running[c.id]} />
-            ))}
+            <ShortList items={convs} max={10} keep={(c) => c.id === currentId || !!running[c.id]}>
+              {(c) => <ConvRow key={c.id} c={c} active={c.id === currentId} running={!!running[c.id]} />}
+            </ShortList>
           </div>
         </div>
       </div>
@@ -258,6 +276,8 @@ export function Sidebar() {
     return m;
   }, [conversations]);
   const projectName = (id: string | null) => projects.find((p) => p.id === id)?.name;
+  const draftProject = useStore((s) => s.draftProjectId);
+  const currentProject = currentId ? conversations.find((c) => c.id === currentId)?.projectId : draftProject;
   const starred = conversations.filter((c) => c.starred);
   const recentGroups = useMemo(() => {
     const groups: { label: string; items: Conversation[] }[] = [];
@@ -348,13 +368,16 @@ export function Sidebar() {
                   </span>
                 </button>
               )}
-              {projects.map((p) => (
-                <ProjectRow key={p.id} p={p} convs={byProject.get(p.id) ?? []} />
-              ))}
+              <ShortList items={projects} max={8} keep={(p) => p.id === currentProject}>
+                {(p) => <ProjectRow key={p.id} p={p} convs={byProject.get(p.id) ?? []} />}
+              </ShortList>
             </Section>
             {recentGroups.length === 0 && (
               <Section title="Chats">
                 <p className="px-2.5 py-1 text-sm text-faint">Your chats will appear here.</p>
+                <button type="button" onClick={() => openSettings('import')} className="flex h-8 w-full items-center rounded-md px-2.5 text-left text-sm text-muted transition-colors hover:bg-hover hover:text-fg">
+                  Import chats from claude.ai
+                </button>
               </Section>
             )}
             {recentGroups.map((g) => (

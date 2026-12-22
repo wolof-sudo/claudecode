@@ -4,6 +4,7 @@
 // plugins and checkpoints are what the real binary loads and does.
 //   node tests/run-e2e.mjs features
 import { app, safeStorage } from 'electron';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +12,10 @@ import type { AgentEvent, PermissionRequest } from '../src/shared/types';
 import { AgentManager } from '../src/main/agent';
 import { Auth } from '../src/main/auth';
 import { Store } from '../src/main/db';
+import { runClaude } from '../src/main/claudeBinary';
+import { userConfigDir } from '../src/main/claudeConfig';
+import { History } from '../src/main/history';
+import { sessionFile } from '../src/main/transcripts';
 import { fingerprintProject } from '../src/main/trust';
 import { PluginManager } from '../src/main/plugins';
 
@@ -293,6 +298,52 @@ app.whenReady().then(async () => {
         }
       })();
       check('X2 session resumes after a restart', !!sid && store.getConversation(c.id)?.sessionId === sid && !r.message.error, `sid=${sid}`);
+    }
+
+    if (want('import')) {
+      const history = new History(store, { userData: path.join(root, 'nowhere'), projects: path.join(root, 'claude-projects') });
+      const dir = path.join(root, 'terminal-project');
+      mkdirSync(dir, { recursive: true });
+      const sid = randomUUID();
+      // a chat from outside Atelier, made by the real Claude Code ...
+      const cli = await runClaude(['-p', 'MAKE_FILE zebra77crossing', '--session-id', sid, '--permission-mode', 'acceptEdits'], await auth.childEnv(), 60_000, { cwd: dir });
+      const file = sessionFile(sid, process.env)!;
+      // ... which a test can only start as a program; the terminal writes "cli" here
+      writeFileSync(file, readFileSync(file, 'utf8').replaceAll('"entrypoint":"sdk-cli"', '"entrypoint":"cli"'));
+      const scan = await history.scanLocal();
+      const c = store.listConversations().find((x) => x.sessionId === sid);
+      check('H1 a terminal chat appears with its project', cli.code === 0 && scan.added === 1 && !!c && store.getProject(c.projectId ?? '')?.name === 'terminal-project', `${JSON.stringify(scan)} in ${userConfigDir()}`);
+      await history.load(c!.id);
+      const tool = store.listMessages(c!.id).flatMap((m) => m.blocks).find((b) => b.type === 'tool');
+      check('H2 its history shows messages, tools and the changed file', store.listMessages(c!.id).length === 2 && tool?.type === 'tool' && tool.change?.path === 'notes/hello.txt', JSON.stringify(tool).slice(0, 160));
+      await history.beforeSend(c!.id);
+      await agent.send({ ...base, conversationId: c!.id, text: 'RECALL zebra77+crossing' });
+      const r = await untilEnd(c!.id);
+      check('H3 it goes on in the same session, Claude knows the earlier messages', textOf(r.end).includes('RECALLED=true') && store.getConversation(c!.id)?.sessionId === sid, textOf(r.end));
+
+      const exported = path.join(root, 'conversations.json');
+      write(exported, JSON.stringify([{ uuid: 'web-1', name: 'Web chat', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', chat_messages: [
+        { uuid: 'w1', sender: 'human', text: 'giraffe88neck', created_at: '2026-01-01T00:00:00Z' },
+        { uuid: 'w2', sender: 'assistant', text: 'ok', created_at: '2026-01-01T00:00:01Z' },
+      ] }]));
+      await history.importExport([exported], async () => true);
+      const w = store.listConversations().find((x) => x.title === 'Web chat')!;
+      await history.beforeSend(w.id);
+      await agent.send({ ...base, conversationId: w.id, text: 'RECALL giraffe88+neck' });
+      const r1 = await untilEnd(w.id);
+      check('H4 an imported claude.ai chat goes on with its history', textOf(r1.end).includes('RECALLED=true') && !!store.getConversation(w.id)?.sessionId, textOf(r1.end));
+      await agent.send({ ...base, conversationId: w.id, text: 'RECALL giraffe88+neck again' });
+      const r2 = await untilEnd(w.id);
+      check('H5 and still knows it in the next message', textOf(r2.end).includes('RECALLED=true'), textOf(r2.end));
+      const second = store.listMessages(w.id).findLast((m) => m.role === 'user')!;
+      await agent.send({ ...base, conversationId: w.id, text: 'RECALL giraffe88+neck retry', replaceFromMessageId: second.id });
+      const r3 = await untilEnd(w.id);
+      check('H6 a retry keeps it too', textOf(r3.end).includes('RECALLED=true') && !(r3.end.kind === 'turn-end' && r3.end.message.error), textOf(r3.end));
+      const third = store.listMessages(w.id).filter((m) => m.role === 'user')[1];
+      await agent.send({ ...base, conversationId: w.id, text: 'RECALL giraffe88+neck first', replaceFromMessageId: third.id });
+      const r4 = await untilEnd(w.id);
+      check('H7 also when the first message written in Atelier is replaced', textOf(r4.end).includes('RECALLED=true'), textOf(r4.end));
+      check('H8 none of this creates more chats', (await history.scanLocal()).added === 0);
     }
 
     if (want('plugins')) {

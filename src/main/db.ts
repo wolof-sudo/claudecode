@@ -178,6 +178,7 @@ export class Store {
   upsertProject(path: string, name: string): Project {
     const existing = this.db.prepare('SELECT * FROM projects WHERE path = ?').get(path) as Row | undefined;
     const now = Date.now();
+    this.deleteKv(removedProjectKey(path));
     if (existing) {
       this.db.prepare('UPDATE projects SET last_opened_at = ? WHERE id = ?').run(now, String(existing.id));
       return { ...toProject(existing), lastOpenedAt: now };
@@ -197,7 +198,23 @@ export class Store {
     this.db.prepare('UPDATE projects SET name = ? WHERE id = ?').run(name, id);
   }
 
+  /** Adds a project found in an import: keeps its own date and does not touch one that is already there. */
+  importProject(path: string, name: string, lastOpenedAt: number): Project {
+    const p = this.listProjects().find((x) => samePath(x.path, path));
+    if (p) return p;
+    const id = randomUUID();
+    this.db.prepare('INSERT INTO projects(id, name, path, created_at, last_opened_at) VALUES(?, ?, ?, ?, ?)').run(id, name, path, lastOpenedAt, lastOpenedAt);
+    return { id, name, path, createdAt: lastOpenedAt, lastOpenedAt };
+  }
+
+  /** The user removed this project from Atelier, so importing must not bring it back. */
+  wasProjectRemoved(path: string) {
+    return this.getKv(removedProjectKey(path)) !== null;
+  }
+
   removeProject(id: string) {
+    const p = this.getProject(id);
+    if (p) this.setKv(removedProjectKey(p.path), '1');
     this.db.prepare('DELETE FROM projects WHERE id = ?').run(id);
   }
 
@@ -240,6 +257,8 @@ export class Store {
     this.db
       .prepare('UPDATE conversations SET title = ?, project_id = ?, session_id = ?, starred = ?, model = ? WHERE id = ?')
       .run(next.title, next.projectId, next.sessionId, next.starred ? 1 : 0, next.model, id);
+    // a forked session is written to disk too; it must not come back as a second chat
+    if (patch.sessionId && patch.sessionId !== cur.sessionId) this.setKv(importKey('claude-code', patch.sessionId), id);
     if (patch.permissionMode !== undefined) {
       if (patch.permissionMode) this.setKv(`chatMode:${id}`, patch.permissionMode);
       else this.deleteKv(`chatMode:${id}`);
@@ -247,7 +266,67 @@ export class Store {
     return next;
   }
 
+  // ---------- chats that come from outside Atelier ----------
+  /**
+   * Which chat an outside session or claude.ai chat became. The entry outlives
+   * the chat, so a chat the user deleted here is not imported again.
+   */
+  importedAs(source: ImportSource, externalId: string): string | null {
+    return this.getKv(importKey(source, externalId));
+  }
+
+  importInfo(conversationId: string): ImportInfo | null {
+    const raw = this.getKv(`external:${conversationId}`);
+    return raw ? (JSON.parse(raw) as ImportInfo) : null;
+  }
+
+  setImportInfo(conversationId: string, info: ImportInfo) {
+    this.setKv(`external:${conversationId}`, JSON.stringify(info));
+  }
+
+  importConversation(c: { title: string; projectId: string | null; sessionId: string | null; createdAt: number; updatedAt: number }, info: ImportInfo): Conversation {
+    const id = randomUUID();
+    this.db
+      .prepare('INSERT INTO conversations(id, title, project_id, session_id, starred, model, created_at, updated_at) VALUES(?, ?, ?, ?, 0, NULL, ?, ?)')
+      .run(id, c.title, c.projectId, c.sessionId, c.createdAt, c.updatedAt);
+    this.setKv(importKey(info.source, info.externalId), id);
+    this.setImportInfo(id, info);
+    return this.getConversation(id)!;
+  }
+
+  setConversationDate(id: string, updatedAt: number) {
+    this.db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(updatedAt, id);
+  }
+
+  /** Replaces the history of an imported chat; its date in the list stays as it is. */
+  replaceMessages(conversationId: string, messages: ChatMessage[]) {
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(conversationId);
+      const ins = this.db.prepare(
+        'INSERT INTO messages(id, conversation_id, role, blocks, attachments, sdk_uuid, error, meta, created_at, seq) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)',
+      );
+      messages.forEach((m, i) =>
+        ins.run(m.id, conversationId, m.role, JSON.stringify(m.blocks), m.sdkUuid ?? null, m.error ?? null, m.meta ? JSON.stringify(m.meta) : null, m.createdAt, i + 1),
+      );
+    });
+  }
+
+  /** All or nothing; may be nested. */
+  transaction<T>(fn: () => T): T {
+    if (this.db.isTransaction) return fn();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const r = fn();
+      this.db.exec('COMMIT');
+      return r;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
   deleteConversation(id: string) {
+    this.deleteKv(`external:${id}`);
     this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
     this.deleteKv(`chatGrants:${id}`);
     this.deleteKv(`chatMode:${id}`);
@@ -326,6 +405,27 @@ export class Store {
     this.db.prepare('DELETE FROM messages WHERE conversation_id = ? AND seq >= ?').run(m.conversationId, m.seq);
   }
 }
+
+export type ImportSource = 'claude-code' | 'claude.ai';
+
+export interface ImportInfo {
+  source: ImportSource;
+  /** Claude Code session id, or the uuid of the claude.ai chat */
+  externalId: string;
+  /** title given by the import, to notice when the user renamed the chat */
+  title: string;
+  /** version of the source the stored messages were read from; null = not read yet */
+  loaded: number | null;
+  /** the chat was continued in Atelier: its history now belongs to Atelier and is never replaced */
+  continued: boolean;
+}
+
+const importKey = (source: ImportSource, externalId: string) => `imported:${source}:${externalId}`;
+
+/** Windows paths differ only in case when they come from different programs (`c:\\` and `C:\\`). */
+const normPath = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
+const samePath = (a: string, b: string) => normPath(a) === normPath(b);
+const removedProjectKey = (p: string) => `removedProject:${normPath(p)}`;
 
 const foldCase = (s: string) => s.normalize('NFC').toLowerCase();
 

@@ -60,6 +60,8 @@ export interface State {
   inspect: Record<string, InspectResult | undefined>;
   diagnostics: DiagEntry[];
   paletteOpen: boolean;
+  /** Claude Code chats found on this computer; null = not looked yet */
+  localChats: { total: number; error: string | null } | null;
   confirm: ConfirmRequest | null;
 }
 
@@ -100,6 +102,7 @@ let state: State = {
   inspect: {},
   diagnostics: [],
   paletteOpen: false,
+  localChats: null,
   confirm: null,
 };
 
@@ -165,6 +168,8 @@ export async function boot() {
     void refreshAuth(false);
     void api.diag.list().then((d) => setState({ diagnostics: d }));
     for (const p of projects) void refreshTrust(p.id);
+    void scanHistory();
+    window.addEventListener('focus', () => Date.now() - lastScan > 30_000 && void scanHistory());
   } catch (e) {
     setState({ bootError: errMsg(e) });
   }
@@ -231,6 +236,48 @@ export async function revealProject(id: string) {
     if (problem) toast(`Could not open the folder: ${problem}`);
   } catch (e) {
     toast(errMsg(e));
+  }
+}
+
+// ------------------------------------------- chats from outside Atelier
+let lastScan = 0;
+
+/** Shows chats that were imported or went on elsewhere; open ones are read again. */
+async function showImported(updated: string[]) {
+  await Promise.all([refreshProjects(), refreshConversations()]);
+  for (const p of state.projects) if (!state.trust[p.id]) void refreshTrust(p.id);
+  const stale = updated.filter((id) => !state.running[id]);
+  setState((s) => ({ messages: Object.fromEntries(Object.entries(s.messages).filter(([id]) => !stale.includes(id) || id === s.currentId)) }));
+  const open = state.currentId;
+  if (open && stale.includes(open)) {
+    const msgs = await api.conversations.messages(open).catch(() => null);
+    if (msgs && !state.running[open]) setState((s) => ({ messages: { ...s.messages, [open]: msgs } }));
+  }
+}
+
+/** Looks for Claude Code chats on this computer. Quiet unless the user asked for it. */
+export async function scanHistory() {
+  lastScan = Date.now();
+  try {
+    const r = await api.history.scan();
+    if (r.added || r.updated.length) await showImported(r.updated);
+    setState({ localChats: { total: r.total, error: null } });
+    return r;
+  } catch (e) {
+    setState({ localChats: { total: 0, error: errMsg(e) } });
+    return null;
+  }
+}
+
+export async function importClaudeAi() {
+  try {
+    const r = await api.history.importExport();
+    if (r.cancelled) return null;
+    await showImported(r.updated);
+    return r;
+  } catch (e) {
+    toast(errMsg(e));
+    return null;
   }
 }
 

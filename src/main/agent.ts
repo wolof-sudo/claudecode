@@ -466,7 +466,11 @@ export class AgentManager {
       ? `${payload.text}\n\nAttached files (read them as needed):\n${attachments.map((a) => `- ${a.path}`).join('\n')}`
       : payload.text;
 
-    void this.runTurn(convNow, project?.path ?? null, promptText, userMessage.sdkUuid!, payload, { resume, resumeSessionAt, forkSession });
+    // An imported chat without a Claude Code session behind it (claude.ai), or one
+    // whose first message was replaced: Claude gets the earlier messages as text.
+    const earlier = !resume && this.store.importInfo(conv.id) ? historyAsText(this.store.listMessages(conv.id).filter((m) => m.id !== userMessage.id)) : null;
+
+    void this.runTurn(convNow, project?.path ?? null, promptText, userMessage.sdkUuid!, payload, { resume, resumeSessionAt, forkSession, earlier });
     return { userMessage };
   }
 
@@ -619,7 +623,7 @@ export class AgentManager {
     prompt: string,
     promptUuid: string,
     payload: SendPayload,
-    sess: { resume?: string; resumeSessionAt?: string; forkSession: boolean },
+    sess: { resume?: string; resumeSessionAt?: string; forkSession: boolean; earlier: string | null },
   ) {
     const settings = this.store.getSettings();
     const isCoding = !!projectPath;
@@ -758,7 +762,12 @@ export class AgentManager {
         uuid: promptUuid as SDKUserMessage['uuid'],
         origin: { kind: 'human' } as SDKUserMessage['origin'],
       };
+      // Separate from the prompt, so a slash command stays one; it starts no turn of its own.
+      const earlierMsg: SDKUserMessage | null = sess.earlier
+        ? { type: 'user', message: { role: 'user', content: sess.earlier }, parent_tool_use_id: null, shouldQuery: false }
+        : null;
       async function* promptStream(): AsyncGenerator<SDKUserMessage> {
+        if (earlierMsg) yield earlierMsg;
         yield userMsg;
         await inputDone;
       }
@@ -982,6 +991,21 @@ export class AgentManager {
 
 // ---------------------------------------------------------------- helpers
 
+/** Longest history handed over as text (roughly 30k tokens); the newest part is kept. */
+export const MAX_HISTORY_TEXT = 100_000;
+
+/** Earlier messages of an imported chat as context for a new Claude Code session. */
+export function historyAsText(messages: ChatMessage[]): string | null {
+  const parts = messages
+    .map((m) => ({ who: m.role === 'user' ? 'User' : 'Claude', text: m.blocks.map((b) => (b.type === 'text' ? b.text : '')).join('\n\n').trim() }))
+    .filter((p) => p.text)
+    .map((p) => `${p.who}:\n${p.text}`);
+  if (!parts.length) return null;
+  let text = parts.join('\n\n');
+  if (text.length > MAX_HISTORY_TEXT) text = `[older messages left out]\n…${text.slice(-MAX_HISTORY_TEXT)}`;
+  return `This chat was started in another Claude app. These are its earlier messages, as context for what the user writes next. Files that were attached there are not available here.\n\n<earlier_conversation>\n${text}\n</earlier_conversation>`;
+}
+
 export function categorize(toolName: string): keyof PermissionPolicies {
   if (EDIT_TOOLS.includes(toolName)) return 'fileEdits';
   if (TERMINAL_TOOLS.includes(toolName)) return 'terminal';
@@ -1028,7 +1052,7 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-function makeTitle(text: string) {
+export function makeTitle(text: string) {
   const line = text.replace(/\s+/g, ' ').trim();
   if (line.length <= 52) return line;
   const cut = line.slice(0, 52);
@@ -1043,7 +1067,7 @@ function filePathOf(input: unknown): string | null {
   return typeof v === 'string' ? v : null;
 }
 
-function relPath(cwd: string, abs: string) {
+export function relPath(cwd: string, abs: string) {
   const r = path.relative(cwd, abs);
   return (r.startsWith('..') ? abs : r).split(path.sep).join('/');
 }
@@ -1079,7 +1103,7 @@ export function makeChange(rel: string, beforeText: string | null, afterText: st
   return { path: rel, kind, diff: truncate(patch, 120_000), additions, deletions };
 }
 
-function toolResultText(content: unknown): string {
+export function toolResultText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
     return content
@@ -1094,11 +1118,11 @@ function toolResultText(content: unknown): string {
   return content == null ? '' : JSON.stringify(content);
 }
 
-function truncate(s: string, max = MAX_RESULT) {
+export function truncate(s: string, max = MAX_RESULT) {
   return s.length > max ? s.slice(0, max) + `\n… (${s.length - max} more characters)` : s;
 }
 
-function sanitizeInput(input: Record<string, unknown>): Record<string, unknown> {
+export function sanitizeInput(input: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(input)) {
     out[k] = typeof v === 'string' ? truncate(v) : v;
