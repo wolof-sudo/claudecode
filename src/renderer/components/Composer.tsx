@@ -8,6 +8,7 @@ import { useFileMenu } from './FileMenu';
 import { useModelControls } from './Header';
 import { Dropdown, IconButton, cx } from './ui';
 import { useSlashMenu } from './extensions/SlashMenu';
+import { ComposerMascot, notifyMascotSent } from './mascot/MascotParts';
 
 const MODE_OPTIONS: { value: PermissionModeChoice; label: string; hint: string }[] = [
   { value: 'default', label: 'Ask before changes', hint: 'Claude asks before editing files or running commands.' },
@@ -87,6 +88,7 @@ export function Composer({
     if (!canSend) return;
     setDraft(key, EMPTY_DRAFT); // first: a message that cannot be sent is put back into the draft
     onSend(text.trim() || 'Please look at the attached file(s).', attachments);
+    notifyMascotSent();
   };
   /** Screenshots and copied images have no path on disk; the main process stores them first. */
   const pasteFiles = async (files: File[]) => {
@@ -110,6 +112,7 @@ export function Composer({
           'focus-within:shadow-[var(--shadow-composer),0_0_0_1px_color-mix(in_srgb,var(--accent)_55%,transparent),0_0_0_4px_var(--accent-soft)]',
         )}
       >
+        <ComposerMascot text={text} />
         {slash.menu ?? fileMenu.menu}
         {queued.length > 0 && (
           <ul aria-label="Waiting messages" className="border-b border-line px-3 py-2">

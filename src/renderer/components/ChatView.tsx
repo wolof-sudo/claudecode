@@ -1,11 +1,12 @@
-import { ArrowDown, Folder, FolderPlus, KeyRound, MessageSquare, Upload } from 'lucide-react';
+import { ArrowDown, Folder, FolderPlus, KeyRound, MessageSquare } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { addAttachments, addProject, draftKey, getState, newChat, openSettings, resend, stop, submit, useStore } from '../store';
 import { Composer } from './Composer';
 import { AssistantMessage, UserMessage } from './Message';
 import { PermissionCard } from './PermissionCard';
-import { GreetingMascot, TurnReaction } from './mascot/MascotParts';
+import { Mascot } from './mascot/Mascot';
+import { GreetingMascot } from './mascot/MascotParts';
 import { Button, cx, useDelayed } from './ui';
 
 function TranscriptSkeleton() {
@@ -126,9 +127,7 @@ export function ChatView() {
       {dragging && (
         <div className="dropzone fade-in pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-xl border-[1.5px] border-transparent">
           <div className="flex flex-col items-center gap-2 text-center">
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-accent-soft text-accent">
-              <Upload size={18} />
-            </span>
+            <Mascot state="curious" size={52} animated />
             <span className="text-base font-medium text-fg">Drop to attach</span>
             <span className="text-xs text-muted">PDFs, images, text and code files. Up to 20 at once.</span>
           </div>
@@ -219,7 +218,6 @@ export function ChatView() {
                 {permissions.map((p, i) => (
                   <PermissionCard key={p.requestId} r={p} active={i === 0} />
                 ))}
-                <TurnReaction conversationId={currentId} />
               </div>
             )}
           </div>

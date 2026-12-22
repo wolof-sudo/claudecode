@@ -28,6 +28,7 @@ export const settingsPatch = z
     authMode: z.enum(['subscription', 'apiKey']),
     sidebarCollapsed: z.boolean(),
     notifications: z.boolean(),
+    mascotMotion: z.enum(['system', 'full', 'off']),
   })
   .partial()
   .strict();

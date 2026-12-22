@@ -2,10 +2,16 @@
 <title>Atelier mascot, sleeping</title>
 <g class="m-anim">
 <g class="m-fig">
-<g class="m-legs"><path class="m-leg-l" d="M24 44H26.4A1.5 1.5 0 0 1 27.9 45.5V54.3A2.7 2.7 0 0 1 25.2 57A2.7 2.7 0 0 1 22.5 54.3V45.5A1.5 1.5 0 0 1 24 44ZM24.8 52.5H31A2.3 2.3 0 0 1 33.3 54.8A2.3 2.3 0 0 1 31 57.1H24.8A2.3 2.3 0 0 1 22.5 54.8A2.3 2.3 0 0 1 24.8 52.5Z"/><path class="m-leg-r" d="M37 44H39.4A1.5 1.5 0 0 1 40.9 45.5V54.3A2.7 2.7 0 0 1 38.2 57A2.7 2.7 0 0 1 35.5 54.3V45.5A1.5 1.5 0 0 1 37 44ZM37.8 52.5H44A2.3 2.3 0 0 1 46.3 54.8A2.3 2.3 0 0 1 44 57.1H37.8A2.3 2.3 0 0 1 35.5 54.8A2.3 2.3 0 0 1 37.8 52.5Z"/></g>
+<g class="m-legs"><g class="m-step-l"><path class="m-leg-l" d="M24 44H26.4A1.5 1.5 0 0 1 27.9 45.5V54.3A2.7 2.7 0 0 1 25.2 57A2.7 2.7 0 0 1 22.5 54.3V45.5A1.5 1.5 0 0 1 24 44ZM24.8 52.5H31A2.3 2.3 0 0 1 33.3 54.8A2.3 2.3 0 0 1 31 57.1H24.8A2.3 2.3 0 0 1 22.5 54.8A2.3 2.3 0 0 1 24.8 52.5Z"/></g><g class="m-step-r"><path class="m-leg-r" d="M37 44H39.4A1.5 1.5 0 0 1 40.9 45.5V54.3A2.7 2.7 0 0 1 38.2 57A2.7 2.7 0 0 1 35.5 54.3V45.5A1.5 1.5 0 0 1 37 44ZM37.8 52.5H44A2.3 2.3 0 0 1 46.3 54.8A2.3 2.3 0 0 1 44 57.1H37.8A2.3 2.3 0 0 1 35.5 54.8A2.3 2.3 0 0 1 37.8 52.5Z"/></g></g>
 <g class="m-top">
-<path class="m-beret" d="M17.5 13.8H34.5A6.5 6.5 0 0 1 41 20.3A2.2 2.2 0 0 1 38.8 21.2H14.2A2.2 2.2 0 0 1 12 19A5.5 5.5 0 0 1 17.5 13.8ZM26.85 13.92L27.85 10.42A1.4 1.4 0 0 1 30.55 11.18L29.55 14.68A1.4 1.4 0 0 1 26.85 13.92Z" transform="rotate(-16 27 17.8)"/>
-<path class="m-body" fill-rule="evenodd" d="M20 23H37A13 13 0 0 1 50 36V39A9 9 0 0 1 41 48H23A9 9 0 0 1 14 39V29A6 6 0 0 1 20 23ZM28.4 35.3L33.6 35.3A1.2 1.2 0 0 1 33.6 37.7L28.4 37.7A1.2 1.2 0 0 1 28.4 35.3ZM38.9 35.3L44.1 35.3A1.2 1.2 0 0 1 44.1 37.7L38.9 37.7A1.2 1.2 0 0 1 38.9 35.3Z"/>
+<g class="m-sway">
+<g class="m-hat"><path class="m-beret" d="M17.5 13.8H34.5A6.5 6.5 0 0 1 41 20.3A2.2 2.2 0 0 1 38.8 21.2H14.2A2.2 2.2 0 0 1 12 19A5.5 5.5 0 0 1 17.5 13.8ZM26.85 13.92L27.85 10.42A1.4 1.4 0 0 1 30.55 11.18L29.55 14.68A1.4 1.4 0 0 1 26.85 13.92Z" transform="rotate(-16 27 17.8)"/></g>
+<mask id="m-face" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+<rect width="64" height="64" fill="#fff"/>
+<g class="m-eyes" fill="#000"><path d="M28.4 35.3L33.6 35.3A1.2 1.2 0 0 1 33.6 37.7L28.4 37.7A1.2 1.2 0 0 1 28.4 35.3ZM38.9 35.3L44.1 35.3A1.2 1.2 0 0 1 44.1 37.7L38.9 37.7A1.2 1.2 0 0 1 38.9 35.3Z"/></g>
+</mask>
+<path class="m-body" d="M20 23H37A13 13 0 0 1 50 36V39A9 9 0 0 1 41 48H23A9 9 0 0 1 14 39V29A6 6 0 0 1 20 23Z" mask="url(#m-face)"/>
+</g>
 </g>
 <g class="m-fx"><path class="m-fx-1" d="M50.5 12h5l-5 5.6h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path class="m-fx-2" d="M57.4 4.4h3.6l-3.6 4h3.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></g>
 </g>
