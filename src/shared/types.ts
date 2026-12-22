@@ -28,6 +28,10 @@ export interface AppSettings {
   sidebarCollapsed: boolean;
   /** desktop notification when Claude finishes or needs an answer while Atelier is in the background */
   notifications: boolean;
+  /** load the connectors of the signed-in claude.ai account (Claude Code does this on its own) */
+  claudeAiConnectors: boolean;
+  /** connectors whose tools Claude may not use in Atelier, by the name Claude Code reports ("claude.ai Slack") */
+  disabledConnectors: string[];
 }
 
 export interface Project {
@@ -393,6 +397,8 @@ export interface PluginInfo {
   description: string;
   installPath?: string;
   hasUserConfig?: boolean;
+  /** environment variables the plugin's MCP servers need, and whether each has a value (never the value) */
+  variables: { name: string; set: boolean }[];
 }
 
 export interface AvailablePlugin {

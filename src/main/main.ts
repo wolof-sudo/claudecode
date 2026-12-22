@@ -298,6 +298,7 @@ function registerIpc() {
       store.saveSettings(next);
       if (patch.theme) applyTheme(patch.theme);
       if (patch.authMode && patch.authMode !== prev.authMode) agent.invalidateProbe();
+      if (patch.claudeAiConnectors !== undefined && patch.claudeAiConnectors !== prev.claudeAiConnectors) agent.invalidateInspect();
       return next;
     },
   );
@@ -540,6 +541,11 @@ function registerExtensionIpc() {
       agent.diag.add({ level: res.ok ? 'info' : 'error', source: 'plugin', text: `Install ${pluginId}: ${res.message}` });
       return res;
     });
+  });
+  handle('plugins:setVariable', S.pluginVariable, async ({ name, value }) => {
+    plugins.assertAsked(name);
+    await auth.pluginVars.set(name, value);
+    agent.invalidateInspect();
   });
   handle('plugins:uninstall', S.pluginInstall, ({ projectId, id: pluginId, scope }) =>
     ownWrite(projectId, scope, () => plugins.uninstall(pluginId, scope, projectPathOf(projectId))),

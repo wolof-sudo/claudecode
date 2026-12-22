@@ -1,8 +1,8 @@
-import { Download, Info, Plus, RefreshCw, Search, Store, Trash2 } from 'lucide-react';
+import { Download, Info, KeyRound, Plus, RefreshCw, Search, Store, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { CliResult, PluginCatalog, PluginInfo } from '../../../shared/types';
 import { api } from '../../api';
-import { configChanged, toast } from '../../store';
+import { configChanged, loadInspect, toast } from '../../store';
 import { Button, Dropdown, Toggle, cx } from '../ui';
 import { Empty, ProjectPicker, RestrictedNote, ScopeBadge, SectionHeader, Spinner, attempt, inputCls, useScopeProject } from './common';
 
@@ -46,6 +46,30 @@ export function PluginsSection() {
     setBusy(null);
     configChanged();
     await load();
+  };
+
+  /** Saves a value a plugin asks for, then asks Claude Code whether the plugin's server connects with it. */
+  const saveVariable = async (p: PluginInfo, name: string, value: string) => {
+    setBusy(`v-${p.id}`);
+    const ok = await attempt(async () => {
+      await api.plugins.setVariable(name, value);
+      return true;
+    });
+    if (ok) {
+      configChanged();
+      await load();
+      if (!value) toast(`Removed ${name}`);
+      else {
+        toast('Saved. Checking the connection…');
+        const prefix = `plugin:${p.id.split('@')[0]}:`;
+        const servers = ((await loadInspect(pid, true))?.mcp ?? []).filter((m) => m.name.startsWith(prefix));
+        const bad = servers.find((m) => m.status !== 'connected');
+        if (bad) toast(`${p.name} does not connect yet: ${bad.error ?? bad.status}`);
+        else if (servers.length) toast(`${p.name} is connected`);
+      }
+    }
+    setBusy(null);
+    return !!ok;
   };
 
   const installed = (cat?.installed ?? []).filter((p) => !p.builtin);
@@ -110,6 +134,7 @@ export function PluginsSection() {
               p={p}
               busy={busy}
               onToggle={(v) => act(`t-${p.id}`, () => api.plugins.setEnabled(pid, p.id, p.scope as Scope, v))}
+              onSetVariable={(name, value) => saveVariable(p, name, value)}
               onUpdate={() => act(`u-${p.id}`, () => api.plugins.update(pid, p.id))}
               onRemove={() => {
                 if (!confirm(`Uninstall ${p.name}?`)) return;
@@ -267,6 +292,7 @@ function PluginRow({
   p,
   busy,
   onToggle,
+  onSetVariable,
   onUpdate,
   onRemove,
   onDetails,
@@ -274,30 +300,115 @@ function PluginRow({
   p: PluginInfo;
   busy: string | null;
   onToggle: (v: boolean) => void;
+  onSetVariable: (name: string, value: string) => Promise<boolean>;
   onUpdate: () => void;
   onRemove: () => void;
   onDetails: () => void;
 }) {
+  const missing = p.variables.filter((v) => !v.set);
+  const [editing, setEditing] = useState(false);
+  const open = editing || (p.enabled && missing.length > 0);
   return (
-    <div className={cx('flex items-center gap-3 rounded-lg shadow-[0_0_0_1px_var(--line-strong)] px-3.5 py-2.5', !p.enabled && 'opacity-70')}>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 text-sm font-medium">
-          {p.name}
-          <ScopeBadge scope={p.scope} />
-          {p.version && p.version !== 'unknown' && <span className="font-mono text-2xs font-normal text-faint">{p.version}</span>}
+    <div className={cx('rounded-lg shadow-[0_0_0_1px_var(--line-strong)] px-3.5 py-2.5', !p.enabled && 'opacity-70')}>
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 text-sm font-medium">
+            {p.name}
+            <ScopeBadge scope={p.scope} />
+            {p.version && p.version !== 'unknown' && <span className="font-mono text-2xs font-normal text-faint">{p.version}</span>}
+          </div>
+          <div className="truncate text-xs text-faint">{p.marketplace ? `from ${p.marketplace}` : p.description}</div>
         </div>
-        <div className="truncate text-xs text-faint">{p.marketplace ? `from ${p.marketplace}` : p.description}</div>
+        {p.variables.length > 0 && missing.length === 0 && (
+          <button type="button" title="Change access keys" aria-label={`Access keys of ${p.name}`} aria-expanded={editing} onClick={() => setEditing((v) => !v)} className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg">
+            <KeyRound size={14} />
+          </button>
+        )}
+        <button type="button" title="Details" aria-label={`Details of ${p.name}`} onClick={onDetails} className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg">
+          <Info size={14} />
+        </button>
+        <button type="button" title="Update" aria-label={`Update ${p.name}`} disabled={!!busy} onClick={onUpdate} className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg">
+          <RefreshCw size={14} className={cx(busy === `u-${p.id}` && 'animate-spin')} />
+        </button>
+        <button type="button" title="Uninstall" aria-label={`Uninstall ${p.name}`} disabled={!!busy} onClick={onRemove} className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-bad">
+          <Trash2 size={14} />
+        </button>
+        <Toggle label={`Enable ${p.name}`} checked={p.enabled} onChange={onToggle} />
       </div>
-      <button type="button" title="Details" aria-label={`Details of ${p.name}`} onClick={onDetails} className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg">
-        <Info size={14} />
-      </button>
-      <button type="button" title="Update" aria-label={`Update ${p.name}`} disabled={!!busy} onClick={onUpdate} className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg">
-        <RefreshCw size={14} className={cx(busy === `u-${p.id}` && 'animate-spin')} />
-      </button>
-      <button type="button" title="Uninstall" aria-label={`Uninstall ${p.name}`} disabled={!!busy} onClick={onRemove} className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-bad">
-        <Trash2 size={14} />
-      </button>
-      <Toggle label={`Enable ${p.name}`} checked={p.enabled} onChange={onToggle} />
+      {open && (
+        <div className="mt-2.5 space-y-2.5 border-t border-line pt-2.5">
+          {missing.length > 0 && <p className="text-xs text-bad">Not working yet: {p.name} needs its own access key.</p>}
+          {p.variables.map((v) => (
+            <VariableField key={v.name} plugin={p.name} variable={v} busy={!!busy} onSave={onSetVariable} onSaved={() => setEditing(false)} />
+          ))}
+          <p className="text-2xs leading-snug text-faint">
+            Stored encrypted on this computer and passed to Claude Code. Commands Claude runs can read it too, so use a key with only the rights you need.
+          </p>
+        </div>
+      )}
     </div>
+  );
+}
+
+/** Where to create the key, for variables whose page is known. */
+const KEY_PAGES: Record<string, { label: string; url: string }> = {
+  GITHUB_PERSONAL_ACCESS_TOKEN: { label: 'Create a token on GitHub', url: 'https://github.com/settings/personal-access-tokens' },
+};
+
+function VariableField({
+  plugin,
+  variable,
+  busy,
+  onSave,
+  onSaved,
+}: {
+  plugin: string;
+  variable: PluginInfo['variables'][number];
+  busy: boolean;
+  onSave: (name: string, value: string) => Promise<boolean>;
+  onSaved: () => void;
+}) {
+  const [value, setValue] = useState('');
+  const page = KEY_PAGES[variable.name];
+  const save = async (v: string) => {
+    if (!(await onSave(variable.name, v))) return;
+    setValue('');
+    onSaved();
+  };
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (value.trim() && !busy) void save(value.trim());
+      }}
+    >
+      <div className="mb-1 flex items-center gap-2 text-2xs">
+        <span className="font-mono text-muted">{variable.name}</span>
+        {page && (
+          <button type="button" className="text-accent underline-offset-2 hover:underline" onClick={() => void api.openExternal(page.url)}>
+            {page.label}
+          </button>
+        )}
+      </div>
+      <div className="flex gap-2">
+        <input
+          type="password"
+          autoComplete="off"
+          className={cx(inputCls, 'font-mono text-xs')}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder={variable.set ? '•••••• (set)' : 'Paste the key'}
+          aria-label={`${variable.name} for ${plugin}`}
+        />
+        <Button variant="primary" type="submit" disabled={!value.trim() || busy}>
+          Save key
+        </Button>
+        {variable.set && (
+          <Button variant="ghost" disabled={busy} onClick={() => void save('')}>
+            Remove
+          </Button>
+        )}
+      </div>
+    </form>
   );
 }

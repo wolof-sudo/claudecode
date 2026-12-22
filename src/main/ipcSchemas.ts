@@ -17,6 +17,9 @@ const extScope = z.enum(['user', 'project']);
 const settingsScope = z.enum(['user', 'project', 'local']);
 const projectId = id.nullable();
 
+/** A server as Claude Code names it: also "plugin:github:github" and "claude.ai Slack". Never starts with "-". */
+const liveServerName = z.string().max(200).regex(/^[\p{L}\p{N}][^\p{Cc}]*$/u);
+
 export const settingsPatch = z
   .object({
     theme: z.enum(['system', 'light', 'dark']),
@@ -28,6 +31,8 @@ export const settingsPatch = z
     authMode: z.enum(['subscription', 'apiKey']),
     sidebarCollapsed: z.boolean(),
     notifications: z.boolean(),
+    claudeAiConnectors: z.boolean(),
+    disabledConnectors: z.array(liveServerName).max(200),
   })
   .partial()
   .strict();
@@ -144,13 +149,14 @@ export const mcpInput = z
   .strict();
 
 export const mcpRef = z.object({ projectId, scope: z.enum(['user', 'local', 'project']), name }).strict();
-export const mcpNameRef = z.object({ projectId, name }).strict();
+export const mcpNameRef = z.object({ projectId, name: liveServerName }).strict();
 
 const pluginId = z.string().min(1).max(260).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*(@[A-Za-z0-9][A-Za-z0-9._-]*)?$/);
 const pluginScope = z.enum(['user', 'project', 'local']);
 
 export const pluginInstall = z.object({ projectId, id: pluginId, scope: pluginScope }).strict();
 export const pluginToggle = z.object({ projectId, id: pluginId, scope: pluginScope, enabled: z.boolean() }).strict();
+export const pluginVariable = z.object({ name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,99}$/), value: line(8000) }).strict();
 export const pluginRef = z.object({ projectId, id: pluginId }).strict();
 export const marketAdd = z.object({ projectId, source: line(2000).refine((s) => !s.trim().startsWith('-'), 'invalid source'), scope: pluginScope }).strict();
 export const marketRef = z.object({ projectId, name: z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/).nullable() }).strict();

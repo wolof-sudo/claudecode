@@ -4,6 +4,8 @@
 // command is shown to the user and only run after an explicit confirmation.
 import type { AvailablePlugin, CliResult, MarketplaceInfo, PluginCatalog, PluginInfo } from '../shared/types.js';
 import { runClaude } from './claudeBinary.js';
+import { readJson, settingsFile } from './claudeConfig.js';
+import { hasVar, referencedVariables } from './pluginVars.js';
 
 export type PluginScope = 'user' | 'project' | 'local';
 
@@ -93,6 +95,7 @@ export function parseCatalog(listJson: string, marketJson: string): PluginCatalo
       description: s(p.summary) || s(p.description),
       installPath: s(p.installPath) || undefined,
       hasUserConfig: p.hasUserConfig === true,
+      variables: referencedVariables(p.mcpServers).map((v) => ({ name: v, set: false })),
     } satisfies PluginInfo);
   }
   const installedIds = new Set(cat.installed.map((p) => p.id));
@@ -120,7 +123,15 @@ export function parseCatalog(listJson: string, marketJson: string): PluginCatalo
 }
 
 export class PluginManager {
+  /** variables that installed plugins asked for, from the lists read so far */
+  private asked = new Set<string>();
+
   constructor(private env: () => Promise<Record<string, string>>) {}
+
+  /** Only variables an installed plugin refers to can be set from the window. */
+  assertAsked(name: string) {
+    if (!this.asked.has(name)) throw new Error(`No installed plugin asks for ${name}.`);
+  }
 
   async catalog(projectPath: string | null): Promise<PluginCatalog> {
     const env = await this.env();
@@ -130,7 +141,21 @@ export class PluginManager {
       runClaude(['plugin', 'marketplace', 'list', '--json'], env, 60_000, { cwd }),
     ]);
     if (list.code !== 0) return { installed: [], available: [], marketplaces: [], error: (list.stderr || list.stdout).trim().slice(0, 500) };
-    return parseCatalog(list.stdout, markets.code === 0 ? markets.stdout : '[]');
+    const cat = parseCatalog(list.stdout, markets.code === 0 ? markets.stdout : '[]');
+    // Claude Code also applies the `env` block of the user's settings.json
+    let fromSettings: Record<string, unknown> = {};
+    try {
+      fromSettings = (readJson<{ env?: Record<string, unknown> }>(settingsFile('user', null, env))?.env ?? {}) as Record<string, unknown>;
+    } catch {
+      /* unreadable settings: treat as not set */
+    }
+    for (const p of cat.installed) {
+      for (const v of p.variables) {
+        this.asked.add(v.name);
+        v.set = hasVar(env, v.name) || hasVar(fromSettings, v.name);
+      }
+    }
+    return cat;
   }
 
   async details(id: string, projectPath: string | null): Promise<string> {

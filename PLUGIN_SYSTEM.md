@@ -38,6 +38,12 @@ Plugin commands appear as `/plugin:command` in the `/` menu; plugin agents as `p
 
 Plugins enabled in a project's settings only load once you trust that project (see SECURITY.md).
 
+### Plugins that need an access key
+
+Some plugins refer to an environment variable in their MCP server configuration. The official GitHub plugin needs `GITHUB_PERSONAL_ACCESS_TOKEN` and has no browser sign-in. Atelier shows such a plugin as "Not working yet" with a field for the key. The value is stored encrypted (Electron safeStorage) and added to the environment of the Claude Code processes Atelier starts. Shell commands Claude runs inherit that environment and can read it, so use a key with only the rights you need. Names that change which programs run or which account is used (`PATH`, `NODE_*`, `ANTHROPIC_*`, `CLAUDE_*` …) are refused.
+
+When a plugin's server is not available for an answer, the chat says so once per server. The first request of each message waits up to 10 seconds for servers that are still starting (Claude Code's own limit is 2 seconds).
+
 Not available yet: setting a plugin's own options (`hasUserConfig`); Claude Code only offers that interactively.
 
 ## Skills
