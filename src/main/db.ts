@@ -21,6 +21,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   authMode: 'subscription',
   sidebarCollapsed: false,
   notifications: true,
+  mascotMotion: 'system',
 };
 
 type Row = Record<string, unknown>;

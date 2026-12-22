@@ -28,6 +28,8 @@ export interface AppSettings {
   sidebarCollapsed: boolean;
   /** desktop notification when Claude finishes or needs an answer while Atelier is in the background */
   notifications: boolean;
+  /** mascot motion: follow the system's reduce-motion setting, always animate, or never */
+  mascotMotion: 'system' | 'full' | 'off';
 }
 
 export interface Project {
