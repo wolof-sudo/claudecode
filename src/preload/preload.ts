@@ -133,6 +133,8 @@ const api = {
     install: (projectId: Pid, id: string, scope: PluginScope) => inv<CliResult>('plugins:install', { projectId, id, scope }),
     uninstall: (projectId: Pid, id: string, scope: PluginScope) => inv<CliResult>('plugins:uninstall', { projectId, id, scope }),
     setEnabled: (projectId: Pid, id: string, scope: PluginScope, enabled: boolean) => inv<CliResult>('plugins:setEnabled', { projectId, id, scope, enabled }),
+    /** stores a value a plugin needs, encrypted; an empty value removes it */
+    setVariable: (name: string, value: string) => inv<void>('plugins:setVariable', { name, value }),
     update: (projectId: Pid, id: string) => inv<CliResult>('plugins:update', { projectId, id }),
     addMarketplace: (projectId: Pid, source: string, scope: PluginScope) => inv<CliResult>('market:add', { projectId, source, scope }),
     removeMarketplace: (projectId: Pid, name: string) => inv<CliResult>('market:remove', { projectId, name }),

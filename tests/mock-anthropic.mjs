@@ -89,6 +89,8 @@ function plan(body) {
       name: 'AskUserQuestion',
       input: { questions: [{ question: 'Which color?', header: 'Color', multiSelect: false, options: [{ label: 'Red', description: 'warm' }, { label: 'Blue', description: 'cool' }] }] },
     };
+  // which tools and skills Claude Code offered with this request
+  if (/LIST_TOOLS/.test(t)) return { kind: 'text', text: `TOOLS ${(body.tools || []).map((x) => x.name).filter((x) => x === 'Skill' || x.startsWith('mcp__')).join(' ')} ${[...new Set(allText(body).match(/mcp__[A-Za-z0-9_-]+/g) || [])].map((x) => `seen:${x}`).join(' ')}` };
   if (/MCP_CALL/.test(t)) return { kind: 'tool', name: 'mcp__echo__ping', input: {} };
   if (/RUN_CMD/.test(t)) return { kind: 'tool', name: 'Bash', input: { command: 'echo mock-output > notes/cmd.txt && cat notes/cmd.txt', description: 'Write and print a test line' } };
   const echo = t.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim().slice(-200);
