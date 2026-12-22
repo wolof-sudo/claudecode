@@ -83,6 +83,9 @@ function plan(body) {
   const readAbs = /READ_ABS (\S+)/.exec(t);
   if (readAbs) return { kind: 'tool', name: 'Read', input: { file_path: readAbs[1] } };
   // Extra triggers used by tests/features.e2e.ts
+  // RECALL ab+cd: is "abcd" anywhere in what the model gets? (split, so the question itself does not count)
+  const recall = /RECALL (\w+)\+(\w+)/.exec(t);
+  if (recall) return { kind: 'text', text: `RECALLED=${allText(body).includes(recall[1] + recall[2])}` };
   if (/ASK_Q/.test(t))
     return {
       kind: 'tool',

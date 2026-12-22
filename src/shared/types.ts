@@ -198,6 +198,25 @@ export interface LiveState {
   permissions: PermissionRequest[];
 }
 
+/** Result of looking for Claude Code sessions on this computer. */
+export interface LocalScan {
+  /** local Claude Code chats that are in Atelier now */
+  total: number;
+  added: number;
+  /** chats that went on outside Atelier since the last look */
+  updated: string[];
+}
+
+/** Result of importing a claude.ai data export. */
+export interface ExportImport {
+  cancelled: boolean;
+  added: number;
+  updated: string[];
+  unchanged: number;
+  empty: number;
+  projects: number;
+}
+
 export interface SearchHit {
   conversationId: string;
   title: string;

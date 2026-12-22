@@ -17,6 +17,21 @@ mkdirSync(out, { recursive: true });
 mkdirSync(home, { recursive: true });
 mkdirSync(proj, { recursive: true });
 writeFileSync(path.join(proj, 'README.md'), '# Demo\n');
+// a chat the user had in the terminal before installing Atelier
+const cliProj = path.join(root, 'terminal-project');
+mkdirSync(cliProj);
+const cliSession = randomUUID();
+const cliDir = path.join(home, '.claude', 'projects', cliProj.replace(/[^A-Za-z0-9]/g, '-'));
+mkdirSync(cliDir, { recursive: true });
+const [u1, a1] = [randomUUID(), randomUUID()];
+const cliEntry = (o) => JSON.stringify({ isSidechain: false, userType: 'external', entrypoint: 'cli', cwd: cliProj, sessionId: cliSession, version: '2.1.353', timestamp: new Date().toISOString(), ...o });
+writeFileSync(
+  path.join(cliDir, `${cliSession}.jsonl`),
+  [
+    cliEntry({ type: 'user', uuid: u1, parentUuid: null, message: { role: 'user', content: 'Question from the terminal' } }),
+    cliEntry({ type: 'assistant', uuid: a1, parentUuid: u1, message: { id: 'm1', role: 'assistant', model: 'claude-x', content: [{ type: 'text', text: 'Answer from the terminal' }] } }),
+  ].join('\n') + '\n',
+);
 const results = [];
 const check = (name, ok, info = '') => {
   results.push(ok);
@@ -106,7 +121,17 @@ try {
   check('app launches and renders', await ui.waitText('Just chat', 30000));
   check('renderer has no Node access', (await ui.evaluate('typeof require === "undefined" && typeof process === "undefined"')) === true);
   check('bridge exposes no credentials API', (await ui.evaluate('JSON.stringify(Object.keys(window.atelier.auth))')) === '["status","login","logout","setApiKey","clearApiKey","openTerminal","probe"]');
+  check('a terminal chat is there with its project', (await ui.waitText('Question from the terminal', 15000)) && (await ui.waitText('terminal-project', 5000)));
   await ui.shot('01-empty-not-connected.png');
+  await ui.click('Question from the terminal');
+  check('and opens with its messages', await ui.waitText('Answer from the terminal', 10000));
+  await ui.shot('01b-terminal-chat.png');
+  await ui.click('Settings (Ctrl+,)');
+  await ui.click('Import chats');
+  check('the import page counts it', await ui.waitText('1 chat in Atelier', 5000));
+  await ui.shot('01c-import.png');
+  await ui.click('Close settings');
+  await ui.click('New chat');
 
   await ui.waitText('Connect a Claude subscription', 30000); // auth status loads asynchronously
   await ui.click('Connect');
