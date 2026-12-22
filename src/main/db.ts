@@ -23,6 +23,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   notifications: true,
   claudeAiConnectors: true,
   disabledConnectors: [],
+  mascotMotion: 'system',
 };
 
 type Row = Record<string, unknown>;

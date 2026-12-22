@@ -33,6 +33,7 @@ export const settingsPatch = z
     notifications: z.boolean(),
     claudeAiConnectors: z.boolean(),
     disabledConnectors: z.array(liveServerName).max(200),
+    mascotMotion: z.enum(['system', 'full', 'off']),
   })
   .partial()
   .strict();

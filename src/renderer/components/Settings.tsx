@@ -589,6 +589,23 @@ export function SettingsModal() {
                   <ThemeTile value="dark" current={settings.theme} label="Dark" onPick={(t) => updateSettings({ theme: t })} />
                 </div>
                 <Note>Animations follow the Windows setting “Animation effects”. When it is off, Atelier swaps motion for short fades.</Note>
+                <h4 className="mb-3 mt-8 text-xs font-medium text-muted">Mascot</h4>
+                <div className="mascot-host flex max-w-[520px] items-center gap-4">
+                  <Mascot state="default" size={44} idle={settings.mascotMotion !== 'off'} interactive tracking />
+                  <div className="min-w-0 flex-1">
+                    <Segmented
+                      label="Mascot animations"
+                      value={settings.mascotMotion ?? 'system'}
+                      options={[
+                        ['system', 'Follow Windows'],
+                        ['full', 'Always'],
+                        ['off', 'Off'],
+                      ]}
+                      onChange={(v) => updateSettings({ mascotMotion: v })}
+                    />
+                    <p className="mt-2 text-xs text-muted">“Always” keeps the mascot moving even when Windows animation effects are off. The rest of Atelier still follows Windows.</p>
+                  </div>
+                </div>
               </>
             )}
 

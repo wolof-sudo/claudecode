@@ -32,6 +32,8 @@ export interface AppSettings {
   claudeAiConnectors: boolean;
   /** connectors whose tools Claude may not use in Atelier, by the name Claude Code reports ("claude.ai Slack") */
   disabledConnectors: string[];
+  /** mascot motion: follow the system's reduce-motion setting, always animate, or never */
+  mascotMotion: 'system' | 'full' | 'off';
 }
 
 export interface Project {

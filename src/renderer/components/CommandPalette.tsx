@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SearchHit } from '../../shared/types';
 import { api } from '../api';
 import { addProject, getState, newChat, openConversation, openPalette, openSettings, setState, updateSettings, useStore } from '../store';
+import { Mascot } from './mascot/Mascot';
 import { Dialog, Kbd, cx } from './ui';
 
 interface Item {
@@ -147,7 +148,12 @@ export function CommandPalette() {
         <Kbd>Esc</Kbd>
       </div>
       <div ref={listRef} id="palette-list" role="listbox" className="scroll-thin max-h-[min(420px,56vh)] overflow-y-auto p-1.5">
-        {items.length === 0 && <p className="px-3 py-8 text-center text-sm text-muted">Nothing matches “{q}”.</p>}
+        {items.length === 0 && (
+          <div className="mascot-host flex flex-col items-center gap-2 px-3 py-8 text-center text-sm text-muted">
+            <Mascot state="curious" size={36} animated interactive />
+            <p>Nothing matches “{q}”.</p>
+          </div>
+        )}
         {items.map((it, i) => {
           const head = it.section !== lastSection ? it.section : null;
           lastSection = it.section;

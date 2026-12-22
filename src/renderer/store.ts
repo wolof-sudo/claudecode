@@ -18,6 +18,7 @@ import type {
 } from '../shared/types';
 import { api } from './api';
 import { EMPTY_DRAFT, MAX_ATTACHMENTS, applyBlocks, effortFor, isEmptyDraft, restoreIntoDraft, type Draft } from './lib/composer';
+import { applyMascotMotion } from './components/mascot/Mascot';
 
 export interface LiveTurn {
   messageId: string;
@@ -165,6 +166,7 @@ export async function boot() {
     const [settings, projects, conversations] = await Promise.all([api.settings.get(), api.projects.list(), api.conversations.list(), live]);
     setState({ settings, projects, conversations, ready: true });
     applyThemeClass(settings.theme);
+    applyMascotMotion(settings.mascotMotion);
     void refreshAuth(false);
     void api.diag.list().then((d) => setState({ diagnostics: d }));
     for (const p of projects) void refreshTrust(p.id);
@@ -205,6 +207,7 @@ export async function updateSettings(patch: Partial<AppSettings>) {
   const settings = await api.settings.set(patch);
   setState({ settings });
   if (patch.theme) applyThemeClass(patch.theme);
+  if (patch.mascotMotion) applyMascotMotion(patch.mascotMotion);
   if (patch.authMode) void refreshAuth(true);
 }
 

@@ -12,11 +12,13 @@
 // Rules the files follow (checked by tests/mascot.test.mjs):
 //   - one colour only: everything is currentColor; the root sets color to the
 //     mascot ochre so the files also look right when opened on their own
-//   - the face is cut out of the body (fill-rule evenodd), never painted on
-//   - no gradients, filters, masks, images, text or scripts
-//   - class hooks (m-anim, m-fig, m-top, m-body, m-beret, m-legs, m-leg-l, m-leg-r,
-//     m-lids, m-fx) for the CSS animations in mascot.css. m-anim, the legs
-//     and the m-fx marks never carry a transform attribute, so CSS can move
+//   - the face is cut out of the body, never painted on: with a mask in the
+//     animated assets (so the eyes can look around and blink), with an
+//     even-odd cut-out in the icons
+//   - no gradients, filters, images, text or scripts
+//   - class hooks for the CSS animations in mascot.css: m-anim (whole figure),
+//     m-sway (body + hat), m-hat, m-eyes, m-step-l / m-step-r (legs), m-fx
+//     (marks). None of these carries a transform attribute, so CSS can move
 //     them with translate/rotate/scale without disturbing the pose.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -112,36 +114,30 @@ const eyesOpen = ({ dx = 0, dy = 0, lh = EYE.h, rh = EYE.h, lw = EYE.w, rw = EYE
 const eyesHappy = (dy = 0) => [arcBand(EYE.l[0], EYE.l[1] + 2 + dy, 3, 2.6, 200, 340), arcBand(EYE.r[0], EYE.r[1] + 2 + dy, 3, 2.6, 200, 340)];
 const eyesClosed = (dy = 0) => [capsule(EYE.l[0] - 2.6, EYE.l[1] + 2 + dy, EYE.l[0] + 2.6, EYE.l[1] + 2 + dy, 2.4), capsule(EYE.r[0] - 2.6, EYE.r[1] + 2 + dy, EYE.r[0] + 2.6, EYE.r[1] + 2 + dy, 2.4)];
 
-/** Eyelids: solid bars over each eye, collapsed by default; CSS scales them in to blink. */
-const lids = (dx = 0, dy = 0, h = EYE.h) =>
-  [EYE.l, EYE.r].map(([x, y]) => `<rect x="${n(x + dx - 3)}" y="${n(y + dy - h / 2 - 0.6)}" width="6" height="${n(h + 1.2)}" transform="scale(1 0)"/>`).join('');
-
 // state -> parts. `top` rotates body + beret together, `fig` moves the whole figure.
 const DEFS = {
-  default: () => ({ face: eyesOpen(), lids: lids() }),
-  happy: () => ({ face: eyesHappy(), fig: 'translate(0 -1)' }),
+  default: () => ({ eyes: eyesOpen() }),
+  happy: () => ({ eyes: eyesHappy(), fig: 'translate(0 -1)' }),
   thinking: () => ({
-    face: eyesOpen({ dx: 1.6, dy: -2.4, rh: 7 }),
-    lids: lids(1.6, -2.4),
+    eyes: eyesOpen({ dx: 1.6, dy: -2.4, rh: 7 }),
     top: 'rotate(-4 32 48)',
     beret: { rot: -14, dy: 0.4 },
     fx: [`<circle class="m-fx-1" cx="55" cy="15" r="1.7"/>`, `<circle class="m-fx-2" cx="58.6" cy="9.2" r="2.3"/>`],
   }),
   working: () => ({
-    face: eyesOpen({ dx: 1.8, dy: 2.2, lh: 5.4, rh: 5.4 }),
+    eyes: eyesOpen({ dx: 1.8, dy: 2.2, lh: 5.4, rh: 5.4 }),
     top: 'rotate(3 32 48)',
     beret: { rot: -4, dx: 1 },
     legs: { left: { rot: 8 }, right: { rot: -6 } },
     fx: [`<path class="m-fx-1" d="${capsule(54.5, 26, 58.5, 24, 2.2)}"/>`, `<path class="m-fx-2" d="${capsule(55, 32, 59.5, 32, 2.2)}"/>`],
   }),
   waiting: () => ({
-    face: eyesOpen({ dx: -2.2 }),
-    lids: lids(-2.2),
+    eyes: eyesOpen({ dx: -2.2 }),
     legs: { right: { lift: 2.2 } },
     fx: [1, 2, 3].map((i) => `<circle class="m-fx-${i}" cx="${n(50.8 + i * 3.6)}" cy="27" r="1.25"/>`),
   }),
   sleeping: () => ({
-    face: eyesClosed(1.5),
+    eyes: eyesClosed(1.5),
     body: { squash: 2 },
     beret: { rot: -16, dy: 2.4, dx: 1 },
     fx: [
@@ -150,13 +146,15 @@ const DEFS = {
     ],
   }),
   error: () => ({
-    face: [pill(EYE.l[0] - 0.5, EYE.l[1] + 0.5, EYE.w, EYE.h), circle(EYE.r[0] + 0.5, EYE.r[1] - 1.5, 2.3), capsule(33.5, 42.2, 39.5, 40.6, 2.2)],
+    eyes: [pill(EYE.l[0] - 0.5, EYE.l[1] + 0.5, EYE.w, EYE.h), circle(EYE.r[0] + 0.5, EYE.r[1] - 1.5, 2.3)],
+    mouth: [capsule(33.5, 42.2, 39.5, 40.6, 2.2)],
     top: 'rotate(5 32 48)',
     beret: { rot: 2, dy: -0.6 },
     fx: [`<path class="m-fx-1" d="M50.5 11.5c1.6-3.2 4.4-3.2 5 0s3.4 3.2 5 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`],
   }),
   celebrating: () => ({
-    face: [...eyesHappy(-0.5), arcBand(36.25, 38.6, 3, 2.4, 25, 155)],
+    eyes: eyesHappy(-0.5),
+    mouth: [arcBand(36.25, 38.6, 3, 2.4, 25, 155)],
     fig: 'translate(0 -2.5)',
     beret: { rot: 8, dy: -3.4 },
     legs: { left: { rot: 14 }, right: { rot: -14 } },
@@ -167,28 +165,50 @@ const DEFS = {
     ],
   }),
   curious: () => ({
-    face: [circle(EYE.l[0] + 1, EYE.l[1] + 0.6, 2.2), pill(EYE.r[0] + 1.4, EYE.r[1] - 0.6, 5, 9.8)],
+    eyes: [circle(EYE.l[0] + 1, EYE.l[1] + 0.6, 2.2), pill(EYE.r[0] + 1.4, EYE.r[1] - 0.6, 5, 9.8)],
     top: 'rotate(6 32 48)',
     beret: { rot: -2, dx: 0.6 },
   }),
 };
 
-function svgFor(state, { viewBox = '0 0 64 64', title = true, small = false } = {}) {
+/**
+ * Animated assets cut the face out with a mask, so the eyes can move (look,
+ * blink) while the body stays one solid shape. Icons use a plain even-odd
+ * cut-out: same look, nothing to animate. The mask id "m-face" is replaced
+ * with a unique id per instance by the <Mascot> component.
+ */
+function svgFor(state, { viewBox = '0 0 64 64', title = true, icon = false, small = false } = {}) {
   const d = DEFS[state]();
   const b = beret(d.beret);
   const lg = legs(d.legs);
-  const face = small ? [pill(EYE.l[0] - 0.4, EYE.l[1], 5.6, 10), pill(EYE.r[0] + 0.4, EYE.r[1], 5.6, 10)] : d.face;
+  const eyes = small ? [pill(EYE.l[0] - 0.4, EYE.l[1], 5.6, 10), pill(EYE.r[0] + 0.4, EYE.r[1], 5.6, 10)] : d.eyes;
+  const mouth = small ? [] : (d.mouth ?? []);
   const t = (tr) => (tr ? ` transform="${tr}"` : '');
+  const bodyPath = icon
+    ? `<path class="m-body" fill-rule="evenodd" d="${body(d.body)}${[...eyes, ...mouth].join('')}"/>`
+    : [
+        `<mask id="m-face" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">`,
+        `<rect width="64" height="64" fill="#fff"/>`,
+        `<g class="m-eyes" fill="#000"><path d="${eyes.join('')}"/></g>`,
+        mouth.length ? `<path class="m-mouth" fill="#000" d="${mouth.join('')}"/>` : '',
+        `</mask>`,
+        `<path class="m-body" d="${body(d.body)}" mask="url(#m-face)"/>`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+  // legs and the hat sit in wrapper groups without transforms, so CSS can move
+  // them (stepping, tapping, tossing) on top of the pose baked into the art
   const parts = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" color="${MASCOT_COLOR}" fill="currentColor" data-state="${state}">`,
     title ? `<title>Atelier mascot, ${state}</title>` : '',
     `<g class="m-anim">`,
     `<g class="m-fig"${t(d.fig)}>`,
-    `<g class="m-legs"><path class="m-leg-l" d="${lg.l.d}"${t(lg.l.transform)}/><path class="m-leg-r" d="${lg.r.d}"${t(lg.r.transform)}/></g>`,
+    `<g class="m-legs"><g class="m-step-l"><path class="m-leg-l" d="${lg.l.d}"${t(lg.l.transform)}/></g><g class="m-step-r"><path class="m-leg-r" d="${lg.r.d}"${t(lg.r.transform)}/></g></g>`,
     `<g class="m-top"${t(d.top)}>`,
-    `<path class="m-beret" d="${b.d}"${t(b.transform)}/>`,
-    `<path class="m-body" fill-rule="evenodd" d="${body(d.body)}${face.join('')}"/>`,
-    d.lids && !small ? `<g class="m-lids">${d.lids}</g>` : '',
+    `<g class="m-sway">`,
+    `<g class="m-hat"><path class="m-beret" d="${b.d}"${t(b.transform)}/></g>`,
+    bodyPath,
+    `</g>`,
     `</g>`,
     d.fx && !small ? `<g class="m-fx">${d.fx.join('')}</g>` : '',
     `</g>`,
@@ -203,6 +223,6 @@ const assetDir = join(root, 'src/renderer/assets/mascot');
 mkdirSync(assetDir, { recursive: true });
 for (const s of STATES) writeFileSync(join(assetDir, `mascot-${s}.svg`), svgFor(s));
 // Icons: cropped tight around the figure so it fills the tile.
-writeFileSync(join(root, 'build/icon.svg'), svgFor('default', { viewBox: '6 5 52 54', title: false }));
-writeFileSync(join(root, 'build/icon-small.svg'), svgFor('default', { viewBox: '9 8 46 50', title: false, small: true }));
+writeFileSync(join(root, 'build/icon.svg'), svgFor('default', { viewBox: '6 5 52 54', title: false, icon: true }));
+writeFileSync(join(root, 'build/icon-small.svg'), svgFor('default', { viewBox: '9 8 46 50', title: false, icon: true, small: true }));
 console.log(`mascot: wrote ${STATES.length} states + 2 icon sources`);

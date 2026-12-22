@@ -11,6 +11,8 @@ describe('IPC validation', () => {
     }
     expect(S.settingsPatch.safeParse({ permissionMode: 'plan' }).success).toBe(true);
     expect(S.settingsPatch.safeParse({ unknownKey: 1 }).success).toBe(false);
+    for (const m of ['system', 'full', 'off']) expect(S.settingsPatch.safeParse({ mascotMotion: m }).success).toBe(true);
+    expect(S.settingsPatch.safeParse({ mascotMotion: 'wild' }).success).toBe(false);
   });
   it('permission answers', () => {
     expect(S.permissionAnswer.safeParse({ requestId: pid, decision: 'allow', answers: { 'Q?': 'A' } }).success).toBe(true);

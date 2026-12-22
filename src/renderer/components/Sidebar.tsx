@@ -300,6 +300,9 @@ export function Sidebar() {
     >
       {collapsed ? (
         <div className="fade-in flex h-full flex-col items-center gap-1 pb-3" style={{ paddingTop: mac ? 40 : 6 }}>
+          <span className="mb-1 mt-1.5 flex h-7 items-center">
+            <SidebarMascot />
+          </span>
           <IconButton label="Show sidebar (Ctrl+B)" onClick={() => updateSettings({ sidebarCollapsed: false })}>
             <PanelLeftOpen size={17} />
           </IconButton>

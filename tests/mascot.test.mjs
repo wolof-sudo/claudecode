@@ -37,20 +37,24 @@ describe('mascot SVG assets', () => {
       assert.ok(balanced(x), 'tags balance');
       assert.match(x, /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg" viewBox="0 0 64 64"/);
       assert.ok(x.includes(`color="${COLOR}"`), 'root carries the mascot colour');
-      assert.doesNotMatch(x, /<(filter|mask|image|linearGradient|radialGradient|pattern|text|script|style|foreignObject)\b/i, 'no filters, gradients, raster, text or script');
-      for (const [, v] of x.matchAll(/\b(?:fill|stroke)="([^"]+)"/g)) assert.ok(['currentColor', 'none'].includes(v), `paint ${v} must be currentColor`);
+      assert.doesNotMatch(x, /<(filter|image|linearGradient|radialGradient|pattern|text|script|style|foreignObject)\b/i, 'no filters, gradients, raster, text or script');
+      // the only non-currentColor paint is the black/white of the face mask
+      const outsideMask = x.replace(/<mask[\s\S]*?<\/mask>/, '');
+      for (const [, v] of outsideMask.matchAll(/\b(?:fill|stroke)="([^"]+)"/g)) assert.ok(['currentColor', 'none'].includes(v), `paint ${v} must be currentColor`);
+      for (const [, v] of x.match(/<mask[\s\S]*?<\/mask>/)[0].matchAll(/\bfill="([^"]+)"/g)) assert.ok(['#fff', '#000'].includes(v), `mask paint ${v}`);
       assert.doesNotMatch(x, /\b(opacity|style)=/, 'no per-part opacity or inline styles');
-      assert.match(x, /class="m-body" fill-rule="evenodd"/, 'face is cut out of the body');
-      for (const cls of ['m-anim', 'm-fig', 'm-legs', 'm-leg-l', 'm-leg-r', 'm-top', 'm-beret', 'm-body']) assert.ok(x.includes(`class="${cls}"`), `hook ${cls}`);
-      // parts CSS animates must not carry a transform attribute (it would be overridden)
-      for (const tag of [...attrsOf(x, 'm-anim'), ...attrsOf(x, 'm-fx-\\d')]) assert.doesNotMatch(tag, /transform=/, tag);
-      if (s === 'waiting') assert.doesNotMatch(attrsOf(x, 'm-leg-r')[0], /transform=/);
+      assert.match(x, /<mask id="m-face"[^>]*>/, 'face is cut out with one mask');
+      assert.match(x, /class="m-body" d="[^"]+" mask="url\(#m-face\)"/, 'body uses the face mask');
+      assert.equal((x.match(/<mask /g) ?? []).length, 1);
+      for (const cls of ['m-anim', 'm-fig', 'm-legs', 'm-step-l', 'm-step-r', 'm-leg-l', 'm-leg-r', 'm-top', 'm-sway', 'm-hat', 'm-beret', 'm-body', 'm-eyes']) assert.ok(x.includes(`class="${cls}"`), `hook ${cls}`);
+      // the parts CSS moves must not carry a transform attribute (CSS would fight it)
+      for (const cls of ['m-anim', 'm-sway', 'm-hat', 'm-eyes', 'm-step-l', 'm-step-r', 'm-fx-\\d']) for (const tag of attrsOf(x, cls)) assert.doesNotMatch(tag, /transform=/, tag);
       assert.ok(x.length < 6000, 'small file');
     });
   }
 
   test('all states are the same figure', () => {
-    const bodyOutline = (x) => x.match(/class="m-body" fill-rule="evenodd" d="([^Z]+Z)/)[1];
+    const bodyOutline = (x) => x.match(/class="m-body" d="([^"]+)"/)[1];
     const ref = bodyOutline(svgs.default);
     const same = STATES.filter((s) => bodyOutline(svgs[s]) === ref);
     // only sleeping squashes the body a little
@@ -121,6 +125,8 @@ describe('<Mascot> component', () => {
       const h = html({ state: s, size: 32 });
       assert.match(h, new RegExp(`class="mascot" data-state="${s}"`));
       assert.match(h, new RegExp(`data-state="${s}">\\s*<g class="m-anim">`), 'svg inlined');
+      assert.doesNotMatch(h, /id="m-face"/, 'mask id made unique per instance');
+      assert.match(h, /<mask id="m-face-[\w-]+"/);
       assert.doesNotMatch(h, /<title>/, 'svg title stripped; the wrapper carries the name');
     }
   });
@@ -142,9 +148,34 @@ describe('<Mascot> component', () => {
     assert.doesNotMatch(named, /aria-hidden/);
   });
 
-  test('animation and hover are opt-in', () => {
-    assert.doesNotMatch(html({}), /data-animated|data-interactive/);
-    assert.match(html({ animated: true, interactive: true }), /data-animated="true" data-interactive="true"/);
+  test('animation, idle life, hover and activity are opt-in', () => {
+    assert.doesNotMatch(html({}), /data-animated|data-interactive|data-idle|data-activity/);
+    assert.match(html({ animated: true, interactive: true }), /data-animated="true"/);
+    assert.match(html({ animated: true, interactive: true }), /data-interactive="true"/);
+    assert.match(html({ idle: true }), /data-idle="true"/);
+    assert.doesNotMatch(html({ idle: true, animated: true }), /data-idle/, 'a state animation replaces the idle cycle');
+    assert.match(html({ activity: 'typing' }), /data-activity="typing"/);
+  });
+
+  test('two mascots on one page get different face masks', () => {
+    const page = renderToStaticMarkup(React.createElement('div', null, React.createElement(mod.Mascot, { state: 'default' }), React.createElement(mod.Mascot, { state: 'default' })));
+    const ids = [...page.matchAll(/<mask id="([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(ids.length, 2);
+    assert.notEqual(ids[0], ids[1]);
+    for (const id of ids) assert.ok(page.includes(`url(#${id})`));
+  });
+
+  test('motion setting sets the root attribute', () => {
+    const attrs = {};
+    globalThis.document = { documentElement: { setAttribute: (k, v) => (attrs[k] = v) } };
+    try {
+      mod.applyMascotMotion('off');
+      assert.equal(attrs['data-mascot-motion'], 'off');
+      mod.applyMascotMotion(undefined);
+      assert.equal(attrs['data-mascot-motion'], 'system');
+    } finally {
+      delete globalThis.document;
+    }
   });
 
   test('unknown state falls back to default', () => {
@@ -183,20 +214,20 @@ describe('mascot CSS', () => {
         else cur += ch;
       }
       parts.push(cur);
-      for (const part of parts) assert.match(part, /\[data-animated\]/, `looping rule without opt-in: ${part.trim()}`);
+      for (const part of parts) assert.match(part, /\[data-(animated|idle)\]/, `looping rule without opt-in: ${part.trim()}`);
     }
   });
 
-  test('posed parts keep their pose (no transform-origin on elements with a transform attribute)', () => {
-    assert.match(css, /\.m-leg-l:not\(\[transform\]\)/);
-    assert.match(css, /\.m-leg-r:not\(\[transform\]\)/);
-    assert.doesNotMatch(css, /\.m-(top|beret|fig)\b[^{]*\{[^}]*transform-origin/, 'posed groups are never re-originated');
+  test('posed parts keep their pose (CSS never re-originates an element with a transform attribute)', () => {
+    // these carry transform attributes in some states; CSS only moves their wrappers
+    for (const cls of ['m-top', 'm-beret', 'm-leg-l', 'm-leg-r']) assert.doesNotMatch(css, new RegExp(`\\.${cls}\\b[^{]*\\{[^}]*(transform-origin|translate|rotate|scale)`), cls);
   });
 
   test('reduced motion turns everything off, hidden windows pause', () => {
     const rm = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
-    assert.match(rm, /\.mascot \*/);
+    assert.match(rm, /:root:not\(\[data-mascot-motion='full'\]\) \.mascot \*/);
     assert.match(rm, /animation: none !important/);
+    assert.match(css, /:root\[data-mascot-motion='off'\] \.mascot \*[^{]*\{\s*animation: none !important/, 'the off setting stops everything');
     assert.match(css, /:root\[data-app-hidden\] \.mascot \*[^{]*\{\s*animation-play-state: paused !important/);
   });
 
