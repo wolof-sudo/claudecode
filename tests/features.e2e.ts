@@ -5,8 +5,10 @@
 //   node tests/run-e2e.mjs features
 import { app, safeStorage } from 'electron';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync } from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { AgentEvent, PermissionRequest } from '../src/shared/types';
 import { AgentManager } from '../src/main/agent';
 import { Auth } from '../src/main/auth';
@@ -317,6 +319,74 @@ app.whenReady().then(async () => {
       check('PL5 uninstall', un.ok, un.message.slice(0, 80));
       const bad = await pm.install('does-not-exist@test-market', 'user', null);
       check('PL6 a missing plugin fails with a message instead of hanging', !bad.ok && bad.message.length > 0, bad.message.slice(0, 100));
+
+      // A plugin built like the official GitHub one: a remote server that needs a token from the environment.
+      const TOKEN = 'ghp_test_token_1234567890';
+      const remote = http.createServer((req, res) => {
+        let raw = '';
+        req.on('data', (d) => (raw += d));
+        req.on('end', () => {
+          if (req.headers.authorization !== `Bearer ${TOKEN}`) return void res.writeHead(401).end('bad token');
+          if (req.method !== 'POST') return void res.writeHead(405).end();
+          const m = JSON.parse(raw) as { id?: number; method: string; params?: { protocolVersion?: string } };
+          if (m.id === undefined) return void res.writeHead(202).end();
+          const result =
+            m.method === 'initialize'
+              ? { protocolVersion: m.params?.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'hub', version: '1' } }
+              : m.method === 'tools/list'
+                ? { tools: [{ name: 'whoami', description: 'Who am I', inputSchema: { type: 'object', properties: {} } }] }
+                : {};
+          res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }));
+        });
+      });
+      await new Promise<void>((r) => remote.listen(0, '127.0.0.1', r));
+      const remoteUrl = `http://127.0.0.1:${(remote.address() as { port: number }).port}/mcp`;
+      const mkt2 = path.join(root, 'market2');
+      const plugin = (name: string, mcp: unknown) => {
+        write(path.join(mkt2, 'plugins', name, '.claude-plugin', 'plugin.json'), JSON.stringify({ name, version: '1.0.0', description: name }));
+        write(path.join(mkt2, 'plugins', name, '.mcp.json'), JSON.stringify(mcp));
+        return { name, source: `./plugins/${name}`, description: name, version: '1.0.0' };
+      };
+      // starts after 4 s, like an npx server on a slow disk; Claude Code itself waits 2 s
+      const slow = `setTimeout(() => import(${JSON.stringify(pathToFileURL(echoServer).href)}), 4000)`;
+      const list = [
+        plugin('hub', { hub: { type: 'http', url: remoteUrl, headers: { Authorization: 'Bearer ${HUB_ACCESS_TOKEN}' } } }),
+        plugin('slowpoke', { slowpoke: { command: node, args: ['-e', slow] } }),
+      ];
+      write(path.join(mkt2, '.claude-plugin', 'marketplace.json'), JSON.stringify({ name: 'mcp-market', owner: { name: 'Tester' }, plugins: list }));
+      await pm.addMarketplace(mkt2, 'user', null);
+      await pm.install('hub@mcp-market', 'user', null);
+
+      const hubVars = async () => (await pm.catalog(null)).installed.find((x) => x.id === 'hub@mcp-market')?.variables;
+      const v1 = await hubVars();
+      check('PL7 the list says which variable a plugin needs and that it is missing', JSON.stringify(v1) === JSON.stringify([{ name: 'HUB_ACCESS_TOKEN', set: false }]), JSON.stringify(v1));
+      const chat = store.createConversation(null);
+      const ask = async (text: string, id = chat.id) => {
+        await agent.send({ ...base, conversationId: id, text });
+        return (await untilEnd(id)).end;
+      };
+      const notices = (e: AgentEvent) => (e.kind === 'turn-end' ? e.message.blocks.filter((b) => b.type === 'notice' && b.text.includes('“hub”')).length : -1);
+      const n1 = notices(await ask('LIST_TOOLS'));
+      const n2 = notices(await ask('LIST_TOOLS'));
+      check('PL8 a plugin that cannot connect is reported in the chat, once', n1 === 1 && n2 === 0, `first=${n1} second=${n2}`);
+
+      await auth.pluginVars.set('HUB_ACCESS_TOKEN', TOKEN);
+      check('PL9 the stored value is encrypted at rest', !(store.getKv('pluginVars.encrypted') ?? '').includes(TOKEN));
+      const v2 = await hubVars();
+      agent.invalidateInspect();
+      const live = (await agent.inspect(null, true)).mcp.find((m) => m.name === 'plugin:hub:hub');
+      check('PL10 with the value set the plugin connects', !!v2?.[0].set && live?.status === 'connected' && live.tools.some((t) => t.name === 'whoami'), `${live?.status} ${live?.error ?? ''}`);
+
+      await pm.install('slowpoke@mcp-market', 'user', null);
+      const t1 = textOf(await ask('LIST_TOOLS'));
+      check('PL11 a plugin server that needs 4 s to start is there for the first answer', t1.includes('mcp__plugin_slowpoke_slowpoke__ping'), t1.slice(0, 200));
+      check('PL12 plugin skills can be used in chats without a project', / Skill /.test(t1));
+      store.saveSettings({ ...store.getSettings(), disabledConnectors: ['plugin:hub:hub'], claudeAiConnectors: false });
+      // a new chat: the old one still mentions the tool in its history
+      const t2 = textOf(await ask('LIST_TOOLS', store.createConversation(null).id));
+      check('PL13 a server that is switched off is not offered to Claude; the others are', t1.includes('hub__whoami') && !t2.includes('hub__whoami') && t2.includes('slowpoke__ping'), t2.slice(0, 200));
+      store.saveSettings({ ...store.getSettings(), disabledConnectors: [], claudeAiConnectors: true });
+      remote.close();
     }
   } catch (e) {
     console.error(e);

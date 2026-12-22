@@ -55,6 +55,14 @@ const TERMINAL_TOOLS = ['Bash', 'PowerShell', 'BashOutput', 'KillShell', 'KillBa
 /** tools that run commands which can change files outside Claude Code's checkpoints */
 const SHELL_TOOLS = ['Bash', 'PowerShell'];
 const NETWORK_TOOLS = ['WebFetch', 'WebSearch'];
+/**
+ * How long the first model request waits for MCP servers that are still
+ * starting. Every message starts a fresh Claude Code process, whose own limit is
+ * 2 seconds: slower servers (npx on Windows, a cold remote server) were then
+ * missing from the answer, now and then or every time. The wait ends as soon as
+ * all servers have connected or failed.
+ */
+const MCP_STARTUP_WAIT_MS = 10_000;
 /** Tools that are always shown to the user, whatever the permission policy says. */
 const INTERACTIVE_TOOLS = ['AskUserQuestion', 'ExitPlanMode'];
 const MAX_RESULT = 20_000;
@@ -97,6 +105,8 @@ export class AgentManager {
   private modelCache: { at: number; models: ModelOption[]; account: Record<string, unknown> | null } | null = null;
   private inspectCache = new Map<string, InspectResult>();
   private shellTrackers = new Map<string, ShellTracker>();
+  /** plugin servers whose failure a chat was already told about: `${conversationId}\0${server}` */
+  private toldAbout = new Set<string>();
   readonly trust: TrustStore;
   readonly diag: Diagnostics;
 
@@ -246,6 +256,7 @@ export class AgentManager {
       cwd,
       env: await this.auth.childEnv(),
       settingSources: project && trusted ? ['user', 'project', 'local'] : ['user'],
+      ...connectorOptions(this.store.getSettings().claudeAiConnectors),
       persistSession: false,
     });
     const result: InspectResult = { projectId, trusted, commands: [], agents: [], mcp: [], plugins: [], outputStyle: 'default', at: Date.now() };
@@ -724,6 +735,7 @@ export class AgentManager {
     apply(pol.fileEdits, EDIT_TOOLS);
     apply(pol.terminal, TERMINAL_TOOLS);
     apply(pol.network, NETWORK_TOOLS);
+    disallowed.push(...settings.disabledConnectors.flatMap(serverRules));
     const grants = this.chatGrants(conv.id);
     allowed.push(...grants.rules);
 
@@ -767,7 +779,8 @@ export class AgentManager {
         abortController: running.abort,
         cwd,
         additionalDirectories: [...(existsSync(attachDir) ? [attachDir] : []), ...grants.dirs.filter((d) => existsSync(d))],
-        env,
+        env: { ...env, CLAUDE_CODE_MCP_STARTUP_WAIT_MS: String(MCP_STARTUP_WAIT_MS) },
+        ...connectorOptions(settings.claudeAiConnectors),
         pathToClaudeCodeExecutable: claudeExecutablePath(),
         includePartialMessages: true,
         includeHookEvents: true,
@@ -797,7 +810,7 @@ export class AgentManager {
           if (line && /error|fail|warn|denied|not trusted/i.test(line)) this.diag.add({ level: /error|fail/i.test(line) ? 'error' : 'warn', source: 'claude', conversationId: conv.id, text: line.slice(0, 500) });
         },
       };
-      if (!isCoding) options.tools = ['Read', 'Glob', 'Grep', 'AskUserQuestion', ...(pol.network === 'deny' ? [] : NETWORK_TOOLS)];
+      if (!isCoding) options.tools = ['Read', 'Glob', 'Grep', 'Skill', 'AskUserQuestion', ...(pol.network === 'deny' ? [] : NETWORK_TOOLS)];
       if (payload.model) options.model = payload.model;
       if (payload.effort !== 'default') options.effort = payload.effort;
       if (sess.resume) options.resume = sess.resume;
@@ -809,6 +822,11 @@ export class AgentManager {
       for await (const msg of q as AsyncIterable<SDKMessage>) {
         this.handleMessage(msg, { conv, assistant, blocks, streamedMessageIds, deniedIds, changed, snapshot, findTool, isCoding });
         if (msg.type === 'result') {
+          await this.reportPluginServers(q, conv.id, (text) => {
+            changed(blocks.length);
+            blocks.push({ type: 'notice', kind: 'error', text });
+            snapshot(true);
+          });
           endInput();
           if (msg.subtype !== 'success') {
             const errs = (msg as { errors?: string[] }).errors;
@@ -840,6 +858,31 @@ export class AgentManager {
         }
         this.emit({ kind: 'turn-end', conversationId: conv.id, message: assistant, conversation: this.store.getConversation(conv.id) ?? fresh });
       }
+    }
+  }
+
+  /** Says in the chat, once per server, when a plugin's MCP server was not available for the answer. */
+  private async reportPluginServers(q: Query, conversationId: string, tell: (text: string) => void) {
+    let status: Awaited<ReturnType<Query['mcpServerStatus']>>;
+    try {
+      status = await withTimeout(q.mcpServerStatus(), 3000);
+    } catch {
+      return; // only a hint: never fail a finished answer over it
+    }
+    for (const s of status) {
+      if (s.source !== 'plugin' || (s.status !== 'failed' && s.status !== 'needs-auth' && s.status !== 'pending')) continue;
+      const key = `${conversationId}\0${s.name}`;
+      if (this.toldAbout.has(key)) continue;
+      this.toldAbout.add(key);
+      const [, plugin = s.name] = s.name.split(':');
+      const why =
+        s.status === 'needs-auth'
+          ? 'needs you to sign in. Use the key button in Settings → MCP servers.'
+          : s.status === 'pending'
+            ? 'was still starting, so its tools were missing from this answer.'
+            : `could not connect${s.error ? `: ${s.error.slice(0, 300)}` : '.'} Check it in Settings → Plugins.`;
+      this.diag.add({ level: s.status === 'failed' ? 'error' : 'warn', source: 'plugin', conversationId, text: `Plugin server "${s.name}" ${s.status}`, detail: s.error });
+      tell(`The plugin “${plugin}” ${why}`);
     }
   }
 
@@ -981,6 +1024,21 @@ export class AgentManager {
 }
 
 // ---------------------------------------------------------------- helpers
+
+/** Claude Code loads the connectors of the signed-in claude.ai account unless it is told not to. */
+function connectorOptions(enabled: boolean): Pick<Options, 'settings' | 'settingsDelivery'> {
+  return enabled ? {} : { settings: { disableClaudeAiConnectors: true }, settingsDelivery: 'initialize' };
+}
+
+/**
+ * Deny rules for all tools of one server. Tool names replace every character
+ * outside [A-Za-z0-9_-] with "_"; for claude.ai connectors repeated underscores
+ * may be merged, so both spellings are denied.
+ */
+export function serverRules(server: string): string[] {
+  const n = server.replace(/[^A-Za-z0-9_-]/g, '_');
+  return [...new Set([n, n.replace(/_+/g, '_').replace(/^_|_$/g, '')])].map((x) => `mcp__${x}`);
+}
 
 export function categorize(toolName: string): keyof PermissionPolicies {
   if (EDIT_TOOLS.includes(toolName)) return 'fileEdits';

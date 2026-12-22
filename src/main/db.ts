@@ -21,6 +21,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   authMode: 'subscription',
   sidebarCollapsed: false,
   notifications: true,
+  claudeAiConnectors: true,
+  disabledConnectors: [],
 };
 
 type Row = Record<string, unknown>;

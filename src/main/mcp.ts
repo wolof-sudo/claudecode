@@ -161,13 +161,18 @@ export async function removeMcpServer(projectPath: string | null, scope: McpScop
   return cliResult(await runClaude(['mcp', 'remove', '-s', scope, name], env, 30_000, { cwd: cwdFor(scope, projectPath) }), `Removed ${name}`);
 }
 
+/** Plugin servers and claude.ai connectors have names such as "plugin:slack:slack" or "claude.ai Slack". */
+function assertServerName(name: string) {
+  if (!name || name.startsWith('-') || /\p{Cc}/u.test(name)) throw new Error('Invalid server name');
+}
+
 /** OAuth sign-in for an HTTP/SSE server: Claude Code opens the browser and waits for the redirect. */
 export async function loginMcpServer(projectPath: string | null, name: string, env: Record<string, string>): Promise<CliResult> {
-  assertSafeName(name, 'Server name');
+  assertServerName(name);
   return cliResult(await runClaude(['mcp', 'login', name], env, 5 * 60_000, { cwd: projectPath ?? undefined }), `Signed in to ${name}`);
 }
 
 export async function logoutMcpServer(projectPath: string | null, name: string, env: Record<string, string>): Promise<CliResult> {
-  assertSafeName(name, 'Server name');
+  assertServerName(name);
   return cliResult(await runClaude(['mcp', 'logout', name], env, 30_000, { cwd: projectPath ?? undefined }), `Signed out of ${name}`);
 }

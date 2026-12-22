@@ -1,9 +1,9 @@
 import { KeyRound, LogOut, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import type { InspectResult, McpScope, McpServerEntry, McpServerInput } from '../../../shared/types';
+import { useEffect, useState, type ReactNode } from 'react';
+import type { InspectResult, McpLiveStatus, McpScope, McpServerEntry, McpServerInput } from '../../../shared/types';
 import { api } from '../../api';
-import { configChanged, loadInspect, toast, useStore } from '../../store';
-import { Button, Dropdown, cx } from '../ui';
+import { configChanged, loadInspect, toast, updateSettings, useStore } from '../../store';
+import { Button, Dropdown, Toggle, cx } from '../ui';
 import { Empty, Field, ProjectPicker, RestrictedNote, ScopeBadge, SectionHeader, Spinner, StatusDot, attempt, inputCls, useScopeProject } from './common';
 
 type KV = { k: string; v: string; stored: boolean }[];
@@ -18,6 +18,7 @@ export function McpSection() {
   const [editing, setEditing] = useState<{ input: McpServerInput; env: KV; headers: KV; argsText: string; isNew: boolean } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const version = useStore((s) => s.configVersion);
+  const settings = useStore((s) => s.settings);
 
   const load = async () => setServers((await attempt(() => api.mcp.list(pid))) ?? []);
   const check = async (force: boolean) => {
@@ -34,7 +35,18 @@ export function McpSection() {
   }, [pid, version]);
 
   const statusOf = (name: string) => live?.mcp.find((m) => m.name === name);
-  const pluginServers = (live?.mcp ?? []).filter((m) => !servers?.some((s) => s.name === m.name));
+  const isConnector = (m: McpLiveStatus) => m.source === 'claudeai' || m.scope === 'claudeai';
+  const connectors = (live?.mcp ?? []).filter(isConnector);
+  const pluginServers = (live?.mcp ?? []).filter((m) => !isConnector(m) && !servers?.some((s) => s.name === m.name));
+
+  const signIn = async (name: string) => {
+    setBusy(`l-${name}`);
+    toast('Your browser opens for the sign-in…');
+    const r = await attempt(() => api.mcp.login(pid, name));
+    setBusy(null);
+    if (r) toast(r.ok ? r.message : `Sign-in failed: ${r.message}`);
+    void check(true);
+  };
 
   const startEdit = (s?: McpServerEntry) => {
     if (!s) {
@@ -115,14 +127,7 @@ export function McpSection() {
                       title="Sign in (OAuth)"
                       aria-label={`Sign in to ${s.name}`}
                       disabled={!!busy}
-                      onClick={async () => {
-                        setBusy(`l-${s.name}`);
-                        toast('Your browser opens for the sign-in…');
-                        const r = await attempt(() => api.mcp.login(pid, s.name));
-                        setBusy(null);
-                        if (r) toast(r.ok ? r.message : `Sign-in failed: ${r.message}`);
-                        void check(true);
-                      }}
+                      onClick={() => void signIn(s.name)}
                       className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg"
                     >
                       <KeyRound size={14} />
@@ -181,16 +186,7 @@ export function McpSection() {
           );
         })}
         {pluginServers.map((m) => (
-          <div key={`live-${m.name}`} className="flex items-center gap-3 rounded-lg shadow-[0_0_0_1px_var(--line-strong)] px-3.5 py-2.5">
-            <StatusDot status={m.status} />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 text-sm font-medium">
-                {m.name} <ScopeBadge scope={m.source === 'plugin' ? 'plugin' : (m.scope ?? m.source ?? 'other')} />
-              </div>
-              <div className="text-2xs text-faint">{m.source === 'plugin' ? 'Provided by a plugin (manage it under Plugins)' : `From ${m.scope ?? m.source ?? 'Claude Code'}`}</div>
-            </div>
-            <span className="text-xs text-muted">{m.status}</span>
-          </div>
+          <LiveRow key={`live-${m.name}`} m={m} note={m.source === 'plugin' ? 'Provided by a plugin (manage it under Plugins)' : `From ${m.scope ?? m.source ?? 'Claude Code'}`} busy={!!busy} onSignIn={() => void signIn(m.name)} />
         ))}
       </div>
 
@@ -198,6 +194,47 @@ export function McpSection() {
         <Button className="mt-3" onClick={() => startEdit()}>
           <Plus size={14} /> Add server
         </Button>
+      )}
+
+      {!editing && settings && (
+        <section className="mt-8" aria-label="Connectors from claude.ai">
+          <div className="flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-semibold">Connectors from your claude.ai account</div>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted">
+                Claude Code brings along what you connected on claude.ai (Gmail, Drive …) when you are signed in with that account. Turn off all of them here, or single ones below. This only affects
+                Atelier.
+              </p>
+            </div>
+            <Toggle
+              label="Use claude.ai connectors"
+              checked={settings.claudeAiConnectors}
+              onChange={async (v) => {
+                await attempt(() => updateSettings({ claudeAiConnectors: v }));
+                configChanged();
+              }}
+            />
+          </div>
+          {settings.claudeAiConnectors && (
+            <div className="mt-3 space-y-2">
+              {connectors.map((m) => {
+                const on = !settings.disabledConnectors.includes(m.name);
+                return (
+                  <LiveRow key={m.name} m={m} title={m.name.replace(/^claude\.ai /, '')} note={on ? 'Claude can use it in Atelier' : 'Off in Atelier'} busy={!!busy} onSignIn={() => void signIn(m.name)}>
+                    <Toggle
+                      label={`Use ${m.name}`}
+                      checked={on}
+                      onChange={(v) =>
+                        void attempt(() => updateSettings({ disabledConnectors: v ? settings.disabledConnectors.filter((n) => n !== m.name) : [...settings.disabledConnectors, m.name] }))
+                      }
+                    />
+                  </LiveRow>
+                );
+              })}
+              {connectors.length === 0 && <p className="text-xs text-faint">{checking ? 'Checking…' : 'None found for the current sign-in.'}</p>}
+            </div>
+          )}
+        </section>
       )}
 
       {editing && (
@@ -272,6 +309,31 @@ export function McpSection() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** A server Claude Code reported that is not in the user's own MCP files: from a plugin or from claude.ai. */
+function LiveRow({ m, title, note, busy, onSignIn, children }: { m: McpLiveStatus; title?: string; note: string; busy: boolean; onSignIn: () => void; children?: ReactNode }) {
+  return (
+    <div className="rounded-lg shadow-[0_0_0_1px_var(--line-strong)] px-3.5 py-2.5">
+      <div className="flex items-center gap-3">
+        <StatusDot status={m.status} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 text-sm font-medium">
+            {title ?? m.name} {!title && <ScopeBadge scope={m.source === 'plugin' ? 'plugin' : (m.scope ?? m.source ?? 'other')} />}
+          </div>
+          <div className="text-2xs text-faint">{note}</div>
+        </div>
+        <span className="text-xs text-muted">{m.status}</span>
+        {m.status === 'needs-auth' && (
+          <button type="button" title="Sign in (OAuth)" aria-label={`Sign in to ${m.name}`} disabled={busy} onClick={onSignIn} className="rounded-md p-1.5 text-muted hover:bg-hover hover:text-fg">
+            <KeyRound size={14} />
+          </button>
+        )}
+        {children}
+      </div>
+      {m.error && <p className="mt-1.5 break-words pl-5 text-xs text-bad">{m.error}</p>}
     </div>
   );
 }

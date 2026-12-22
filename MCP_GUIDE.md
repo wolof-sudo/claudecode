@@ -56,3 +56,7 @@ The first time Claude wants to use a tool of a server, you get the normal permis
 | needs-auth | press the key button to sign in |
 | project server missing | the project is not trusted |
 | remote URL refused when saving | use `https://` |
+
+## Connectors from claude.ai
+
+When Claude Code is signed in with a claude.ai account, it loads the connectors of that account by itself. Settings → MCP servers lists them and can turn off all of them (`disableClaudeAiConnectors`) or single ones (a deny rule for all tools of that connector). Both only affect Atelier; the `claude` CLI and claude.ai keep their own settings.

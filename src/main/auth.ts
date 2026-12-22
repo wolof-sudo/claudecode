@@ -17,14 +17,18 @@ import { claudeExecutablePath, runClaude } from './claudeBinary.js';
 import type { Store } from './db.js';
 import { ApiRelay } from './apiRelay.js';
 import { sanitizeChildEnv } from './env.js';
+import { PluginVars, applyVars } from './pluginVars.js';
 
 const KEY_KV = 'apiKey.encrypted';
 
 export class Auth {
   private loginRunning = false;
   private relay: ApiRelay | null = null;
+  readonly pluginVars: PluginVars;
 
-  constructor(private store: Store, private appVersion: string) {}
+  constructor(private store: Store, private appVersion: string) {
+    this.pluginVars = new PluginVars(store);
+  }
 
   hasStoredApiKey(): boolean {
     return !!this.store.getKv(KEY_KV);
@@ -66,6 +70,7 @@ export class Auth {
   /** Environment for every Claude Code child process. Main process only. */
   async childEnv(): Promise<Record<string, string>> {
     const env = sanitizeChildEnv(process.env);
+    applyVars(env, await this.pluginVars.values());
     env.CLAUDE_AGENT_SDK_CLIENT_APP = `atelier/${this.appVersion}`;
     if (this.store.getSettings().authMode === 'apiKey' && this.hasStoredApiKey()) {
       this.relay ??= new ApiRelay(
